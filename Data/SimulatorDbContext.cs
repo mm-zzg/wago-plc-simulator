@@ -6,7 +6,6 @@ namespace WagoCloudDeviceSimulator.Data;
 public sealed class SimulatorDbContext(DbContextOptions<SimulatorDbContext> options) : DbContext(options)
 {
     public DbSet<DeviceDefinition> Devices => Set<DeviceDefinition>();
-    public DbSet<SubscriptionSettings> Subscriptions => Set<SubscriptionSettings>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -14,9 +13,9 @@ public sealed class SimulatorDbContext(DbContextOptions<SimulatorDbContext> opti
         {
             device.ToTable("Devices");
             device.HasKey(entity => entity.Id);
-            device.Ignore(entity => entity.Hostname);
             device.Ignore(entity => entity.ActivationKey);
             device.Property(entity => entity.Name).HasMaxLength(80).IsRequired();
+            device.Property(entity => entity.Hostname).HasMaxLength(253).IsRequired();
             device.Property(entity => entity.Transport).HasConversion<string>().HasMaxLength(32);
             device.Property(entity => entity.CloudDeviceId).HasMaxLength(128);
             device.Property(entity => entity.CollectionName).HasMaxLength(80).IsRequired();
@@ -35,13 +34,6 @@ public sealed class SimulatorDbContext(DbContextOptions<SimulatorDbContext> opti
                 tag.Property(entity => entity.Signal).HasConversion<string>().HasMaxLength(32);
                 tag.Property(entity => entity.TextValue).HasMaxLength(512);
             });
-        });
-
-        modelBuilder.Entity<SubscriptionSettings>(subscription =>
-        {
-            subscription.ToTable("Subscriptions");
-            subscription.HasKey(entity => entity.Id);
-            subscription.Property(entity => entity.Hostname).HasMaxLength(253).IsRequired();
         });
     }
 }

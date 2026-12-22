@@ -142,7 +142,7 @@ public sealed class WagoProtocolMessagesTests
 public sealed class DeviceValidatorTests
 {
     [TestMethod]
-    public void Cloud_device_requires_shared_activation_key_when_starting()
+    public void Cloud_device_requires_its_own_activation_key_when_starting()
     {
         var device = DeviceDefinition.CreatePreview("Cloud device");
         device.Transport = DeviceTransport.WagoCloud;
@@ -188,36 +188,43 @@ public sealed class DeviceManagerTests
     }
 
     [TestMethod]
-    public async Task Subscription_is_shared_and_blank_key_update_preserves_in_memory_key()
+    public async Task Activation_keys_are_per_device_and_blank_update_preserves_current_key()
     {
         var manager = new DeviceManager(new InMemoryConfigurationStore(), new TelemetryTransportFactory());
         await manager.InitializeAsync(CancellationToken.None);
-        await manager.UpdateSubscriptionAsync(new UpdateSubscriptionRequest
-        {
-            Hostname = "first.azure-devices.net",
-            ActivationKey = "shared-secret"
-        }, CancellationToken.None);
 
-        var device = await manager.CreateAsync(
-            Request("Cloud Line A", "cloud-line-a"),
+        var first = await manager.CreateAsync(
+            Request("Cloud Line A", "shared-cloud-id", "first.azure-devices.net", "first-secret"),
             CancellationToken.None);
-        await manager.UpdateSubscriptionAsync(new UpdateSubscriptionRequest
-        {
-            Hostname = "second.azure-devices.net"
-        }, CancellationToken.None);
+        var second = await manager.CreateAsync(
+            Request("Cloud Line B", "shared-cloud-id", "second.azure-devices.net", "second-secret"),
+            CancellationToken.None);
 
-        var updated = manager.Get(device.Id);
-        Assert.AreEqual("second.azure-devices.net", updated.Hostname);
-        Assert.IsTrue(updated.HasActivationKey);
-        Assert.AreEqual("cloud-line-a", updated.CloudDeviceId);
-        Assert.AreEqual("second.azure-devices.net", manager.GetSubscription().Hostname);
+        var updatedFirst = await manager.UpdateAsync(
+            first.Id,
+            Request("Cloud Line A", "shared-cloud-id", "updated.azure-devices.net", string.Empty),
+            CancellationToken.None);
+        var unchangedSecond = manager.Get(second.Id);
+
+        Assert.AreEqual("updated.azure-devices.net", updatedFirst.Hostname);
+        Assert.IsTrue(updatedFirst.HasActivationKey);
+        Assert.AreEqual("second.azure-devices.net", unchangedSecond.Hostname);
+        Assert.IsTrue(unchangedSecond.HasActivationKey);
+        Assert.AreEqual("shared-cloud-id", updatedFirst.CloudDeviceId);
+        Assert.AreEqual("shared-cloud-id", unchangedSecond.CloudDeviceId);
     }
 
-    private static UpsertDeviceRequest Request(string name, string? cloudDeviceId = null) => new()
+    private static UpsertDeviceRequest Request(
+        string name,
+        string? cloudDeviceId = null,
+        string hostname = "wagocloud.azure-devices.net",
+        string activationKey = "device-secret") => new()
     {
         Name = name,
         Transport = cloudDeviceId is null ? DeviceTransport.Preview : DeviceTransport.WagoCloud,
+        Hostname = hostname,
         CloudDeviceId = cloudDeviceId ?? string.Empty,
+        ActivationKey = cloudDeviceId is null ? string.Empty : activationKey,
         TelemetryIntervalMs = 500,
         Tags = TagDefinition.CreateDefaults()
     };
@@ -225,7 +232,6 @@ public sealed class DeviceManagerTests
     private sealed class InMemoryConfigurationStore : ISimulatorConfigurationStore
     {
         private IReadOnlyList<DeviceDefinition> _devices = [];
-        private SubscriptionSettings _subscription = SubscriptionSettings.CreateDefault();
 
         public Task<IReadOnlyList<DeviceDefinition>> LoadDevicesAsync(CancellationToken cancellationToken) =>
             Task.FromResult(_devices);
@@ -237,17 +243,6 @@ public sealed class DeviceManagerTests
             _devices = devices.Select(device => device.Clone()).ToArray();
             return Task.CompletedTask;
         }
-
-        public Task<SubscriptionSettings> LoadSubscriptionAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(_subscription);
-
-        public Task SaveSubscriptionAsync(
-            SubscriptionSettings subscription,
-            CancellationToken cancellationToken)
-        {
-            _subscription = subscription;
-            return Task.CompletedTask;
-        }
     }
 }
 
@@ -255,7 +250,7 @@ public sealed class DeviceManagerTests
 public sealed class SqliteConfigurationStoreTests
 {
     [TestMethod]
-    public async Task Devices_tags_and_subscription_roundtrip_without_persisting_activation_key()
+    public async Task Devices_tags_and_hostname_roundtrip_without_persisting_activation_key()
     {
         var directory = CreateTempDirectory();
         try
@@ -264,26 +259,19 @@ public sealed class SqliteConfigurationStoreTests
             var device = DeviceDefinition.CreatePreview("SQLite device");
             device.Transport = DeviceTransport.WagoCloud;
             device.CloudDeviceId = "sqlite-device";
-            device.Hostname = "ignored-device-hostname";
+            device.Hostname = "device-specific.azure-devices.net";
             device.ActivationKey = "do-not-persist-this-key";
 
             await store.SaveDevicesAsync([device], CancellationToken.None);
-            await store.SaveSubscriptionAsync(new SubscriptionSettings
-            {
-                Hostname = "shared.azure-devices.net"
-            }, CancellationToken.None);
 
             var loaded = (await store.LoadDevicesAsync(CancellationToken.None)).Single();
-            var subscription = await store.LoadSubscriptionAsync(CancellationToken.None);
 
             Assert.HasCount(4, loaded.Tags);
             Assert.AreEqual("sqlite-device", loaded.CloudDeviceId);
+            Assert.AreEqual("device-specific.azure-devices.net", loaded.Hostname);
             Assert.AreEqual(string.Empty, loaded.ActivationKey);
-            Assert.AreNotEqual("ignored-device-hostname", loaded.Hostname);
-            Assert.AreEqual("shared.azure-devices.net", subscription.Hostname);
             await AssertTableDoesNotContainColumn(connectionString, "Devices", "ActivationKey");
-            await AssertTableDoesNotContainColumn(connectionString, "Devices", "Hostname");
-            await AssertTableDoesNotContainColumn(connectionString, "Subscriptions", "ActivationKey");
+            await AssertTableDoesNotExist(connectionString, "Subscriptions");
         }
         finally
         {
@@ -322,19 +310,63 @@ public sealed class SqliteConfigurationStoreTests
 
             var firstLoad = await store.LoadDevicesAsync(CancellationToken.None);
             var secondLoad = await store.LoadDevicesAsync(CancellationToken.None);
-            var subscription = await store.LoadSubscriptionAsync(CancellationToken.None);
 
             Assert.HasCount(1, firstLoad);
             Assert.HasCount(1, secondLoad);
             Assert.AreEqual("Legacy JSON device", firstLoad[0].Name);
             Assert.HasCount(4, firstLoad[0].Tags);
-            Assert.AreEqual("legacy.azure-devices.net", subscription.Hostname);
+            Assert.AreEqual("legacy.azure-devices.net", firstLoad[0].Hostname);
         }
         finally
         {
             Cleanup(directory);
         }
     }
+
+    [TestMethod]
+    public async Task Migration_moves_shared_hostname_to_devices_and_drops_subscription_table()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var connectionString = $"Data Source={Path.Combine(directory, "simulator.db")}";
+            var options = new DbContextOptionsBuilder<SimulatorDbContext>()
+                .UseSqlite(connectionString)
+                .Options;
+            var deviceId = Guid.NewGuid();
+
+            await using (var context = new SimulatorDbContext(options))
+            {
+                await context.Database.MigrateAsync("20261222023934_InitialCreate");
+                await context.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO Devices
+                        (Id, Name, Transport, CloudDeviceId, TelemetryIntervalMs, CollectionId,
+                         CollectionName, OrderNumber, FirmwareVersion)
+                    VALUES
+                        ({deviceId}, 'Upgraded device', 'preview', '', 5000, 0,
+                         'ProcessData', '750-8202', '04.06.10')
+                    """);
+                await context.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO Subscriptions (Id, Hostname)
+                    VALUES (1, {"shared-before-upgrade.azure-devices.net"})
+                    """);
+            }
+
+            var store = new SqliteConfigurationStore(
+                new TestDbContextFactory(options),
+                new TestHostEnvironment(directory));
+            var loaded = (await store.LoadDevicesAsync(CancellationToken.None)).Single();
+
+            Assert.AreEqual(deviceId, loaded.Id);
+            Assert.AreEqual("shared-before-upgrade.azure-devices.net", loaded.Hostname);
+            await AssertTableDoesNotExist(connectionString, "Subscriptions");
+        }
+        finally
+        {
+            Cleanup(directory);
+        }
+    }
+
 
     private static SqliteConfigurationStore CreateStore(string directory, out string connectionString)
     {
@@ -368,6 +400,16 @@ public sealed class SqliteConfigurationStoreTests
         {
             Assert.AreNotEqual(column, reader.GetString(1));
         }
+    }
+
+    private static async Task AssertTableDoesNotExist(string connectionString, string table)
+    {
+        await using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $table";
+        command.Parameters.AddWithValue("$table", table);
+        Assert.AreEqual(0L, await command.ExecuteScalarAsync());
     }
 
     private static void Cleanup(string directory)

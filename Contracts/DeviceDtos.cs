@@ -6,7 +6,9 @@ public sealed class UpsertDeviceRequest
 {
     public string Name { get; set; } = string.Empty;
     public DeviceTransport Transport { get; set; } = DeviceTransport.Preview;
+    public string Hostname { get; set; } = "wagocloud.azure-devices.net";
     public string CloudDeviceId { get; set; } = string.Empty;
+    public string ActivationKey { get; set; } = string.Empty;
     public int TelemetryIntervalMs { get; set; } = 5000;
     public int CollectionId { get; set; }
     public string CollectionName { get; set; } = "ProcessData";

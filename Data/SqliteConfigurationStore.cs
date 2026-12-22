@@ -69,59 +69,6 @@ public sealed class SqliteConfigurationStore : ISimulatorConfigurationStore
         }
     }
 
-    public async Task<SubscriptionSettings> LoadSubscriptionAsync(CancellationToken cancellationToken)
-    {
-        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
-        await context.Database.MigrateAsync(cancellationToken);
-
-        var subscription = await context.Subscriptions.FindAsync([1], cancellationToken);
-        if (subscription is not null)
-            return subscription;
-
-        var legacyDevices = await ReadLegacyDevicesAsync(cancellationToken);
-        subscription = new SubscriptionSettings
-        {
-            Hostname = legacyDevices.FirstOrDefault(device => !string.IsNullOrWhiteSpace(device.Hostname))?.Hostname
-                ?? SubscriptionSettings.CreateDefault().Hostname
-        };
-
-        context.Subscriptions.Add(subscription);
-        await context.SaveChangesAsync(cancellationToken);
-        return subscription;
-    }
-
-    public async Task SaveSubscriptionAsync(
-        SubscriptionSettings subscription,
-        CancellationToken cancellationToken)
-    {
-        await _writeGate.WaitAsync(cancellationToken);
-        try
-        {
-            await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
-            await context.Database.MigrateAsync(cancellationToken);
-
-            var existing = await context.Subscriptions.FindAsync([1], cancellationToken);
-            if (existing is null)
-            {
-                context.Subscriptions.Add(new SubscriptionSettings
-                {
-                    Id = 1,
-                    Hostname = subscription.Hostname
-                });
-            }
-            else
-            {
-                existing.Hostname = subscription.Hostname;
-            }
-
-            await context.SaveChangesAsync(cancellationToken);
-        }
-        finally
-        {
-            _writeGate.Release();
-        }
-    }
-
     private async Task<IReadOnlyList<DeviceDefinition>> ReadLegacyDevicesAsync(CancellationToken cancellationToken)
     {
         if (!File.Exists(_legacyJsonPath))

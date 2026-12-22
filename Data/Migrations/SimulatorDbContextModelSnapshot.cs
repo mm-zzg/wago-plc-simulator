@@ -41,6 +41,11 @@ namespace WagoCloudDeviceSimulator.Data.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Hostname")
+                        .IsRequired()
+                        .HasMaxLength(253)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(80)
@@ -62,22 +67,6 @@ namespace WagoCloudDeviceSimulator.Data.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Devices", (string)null);
-                });
-
-            modelBuilder.Entity("WagoCloudDeviceSimulator.Models.SubscriptionSettings", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("Hostname")
-                        .IsRequired()
-                        .HasMaxLength(253)
-                        .HasColumnType("TEXT");
-
-                    b.HasKey("Id");
-
-                    b.ToTable("Subscriptions", (string)null);
                 });
 
             modelBuilder.Entity("WagoCloudDeviceSimulator.Models.DeviceDefinition", b =>

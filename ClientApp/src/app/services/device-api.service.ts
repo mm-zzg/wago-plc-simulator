@@ -1,13 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
-import {
-  DeviceDto,
-  SubscriptionDto,
-  TelemetrySample,
-  UpdateSubscriptionRequest,
-  UpsertDeviceRequest
-} from './device.models';
+import { DeviceDto, TelemetrySample, UpsertDeviceRequest } from './device.models';
 
 @Injectable({ providedIn: 'root' })
 export class DeviceApiService {
@@ -50,13 +44,5 @@ export class DeviceApiService {
     return this.http.get<TelemetrySample[]>(`${this.baseUrl}/${id}/telemetry`, {
       params: { take }
     });
-  }
-
-  getSubscription(): Observable<SubscriptionDto> {
-    return this.http.get<SubscriptionDto>('/api/subscription');
-  }
-
-  updateSubscription(request: UpdateSubscriptionRequest): Observable<SubscriptionDto> {
-    return this.http.put<SubscriptionDto>('/api/subscription', request);
   }
 }

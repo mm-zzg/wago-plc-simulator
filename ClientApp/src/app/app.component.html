@@ -48,7 +48,6 @@
           <p>Preview locally or publish with WAGO Protocol over MQTT/TLS.</p>
         </div>
         <div class="toolbar-actions">
-          <button class="button secondary" type="button" (click)="openSubscription()" [disabled]="busy">⚙ Subscription</button>
           <button class="button secondary" type="button" (click)="startAll()" [disabled]="busy || devices.length === 0">▶ Start all</button>
           <button class="button secondary" type="button" (click)="stopAll()" [disabled]="busy || devices.length === 0">■ Stop all</button>
           <button class="button primary" type="button" (click)="openNew()" [disabled]="busy">＋ Add device</button>
@@ -228,19 +227,25 @@
           @if (draft.transport === 'wagoCloud') {
             <section class="cloud-settings">
               <div class="section-heading">
-                <h3>WAGO Cloud device identity</h3>
-                <span>Uses the shared subscription</span>
+                <h3>WAGO Cloud connection</h3>
+                <span>Per-device credentials</span>
               </div>
               <div class="form-grid">
+                <label class="field full-width">
+                  <span>IoT Hub hostname</span>
+                  <input name="hostname" [(ngModel)]="draft.hostname" required maxlength="253" autocomplete="off" />
+                </label>
                 <label class="field full-width">
                   <span>Cloud device ID</span>
                   <input name="cloudDeviceId" [(ngModel)]="draft.cloudDeviceId" required autocomplete="off" />
                 </label>
+                <label class="field full-width">
+                  <span>Activation key</span>
+                  <input name="activationKey" type="password" [(ngModel)]="draft.activationKey" autocomplete="new-password" [required]="!editingId || !editorHasActivationKey" [placeholder]="editorHasActivationKey ? 'Leave blank to keep the in-memory key' : 'Paste device activation key'" />
+                </label>
               </div>
               <p class="security-note">
-                Hostname: <strong>{{ subscription?.hostname ?? 'Loading…' }}</strong><br />
-                Shared activation key: {{ subscription?.hasActivationKey ? 'loaded in memory' : 'missing' }}.
-                Manage these values with the Subscription button in the fleet toolbar.
+                The hostname and cloud device ID are stored in SQLite. This device's activation key remains in server memory only and must be re-entered after an application restart. When editing, leave it blank to keep the current in-memory key.
               </p>
             </section>
           }
@@ -346,47 +351,3 @@
   </div>
 }
 
-@if (subscriptionEditor; as subscriptionDraft) {
-  <div class="modal-backdrop" (click)="closeSubscriptionEditor()">
-    <section class="editor-modal subscription-modal" role="dialog" aria-modal="true" aria-label="Shared subscription configuration" (click)="$event.stopPropagation()">
-      <div class="editor-header">
-        <div>
-          <span class="eyebrow">Shared cloud configuration</span>
-          <h2>WAGO Cloud subscription</h2>
-        </div>
-        <button class="icon-button" type="button" (click)="closeSubscriptionEditor()" aria-label="Close">×</button>
-      </div>
-
-      <form (ngSubmit)="saveSubscription()" #subscriptionForm="ngForm">
-        <div class="editor-body">
-          @if (subscriptionError) {
-            <div class="alert error-alert" role="alert">{{ subscriptionError }}</div>
-          }
-          <p class="subscription-intro">
-            These settings are shared by every simulated WAGO Cloud device. Each device keeps only its unique cloud device ID.
-          </p>
-          <div class="form-grid">
-            <label class="field full-width">
-              <span>IoT Hub hostname</span>
-              <input name="subscriptionHostname" [(ngModel)]="subscriptionDraft.hostname" required maxlength="253" autocomplete="off" />
-            </label>
-            <label class="field full-width">
-              <span>Shared activation key</span>
-              <input name="subscriptionActivationKey" type="password" [(ngModel)]="subscriptionDraft.activationKey" autocomplete="new-password" [placeholder]="subscription?.hasActivationKey ? 'Leave blank to keep the in-memory key' : 'Paste activation key'" />
-            </label>
-          </div>
-          <p class="security-note">
-            The hostname is stored in SQLite. The activation key remains in server memory only and must be re-entered after an application restart. Saving stops all cloud devices.
-          </p>
-        </div>
-        <div class="editor-footer">
-          <span>MQTT over TLS · outbound port 8883</span>
-          <div>
-            <button class="button secondary" type="button" (click)="closeSubscriptionEditor()" [disabled]="busy">Cancel</button>
-            <button class="button primary" type="submit" [disabled]="busy || subscriptionForm.invalid">{{ busy ? 'Saving…' : 'Save subscription' }}</button>
-          </div>
-        </div>
-      </form>
-    </section>
-  </div>
-}

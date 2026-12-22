@@ -18,7 +18,9 @@ export interface TagDefinition {
 export interface UpsertDeviceRequest {
   name: string;
   transport: DeviceTransport;
+  hostname: string;
   cloudDeviceId: string;
+  activationKey: string;
   telemetryIntervalMs: number;
   collectionId: number;
   collectionName: string;
@@ -27,25 +29,14 @@ export interface UpsertDeviceRequest {
   tags: TagDefinition[];
 }
 
-export interface DeviceDto extends UpsertDeviceRequest {
+export interface DeviceDto extends Omit<UpsertDeviceRequest, 'activationKey'> {
   id: string;
-  hostname: string;
   hasActivationKey: boolean;
   status: DeviceStatus;
   lastError: string | null;
   lastTelemetryAt: string | null;
   messagesSent: number;
   latestValues: Record<string, unknown>;
-}
-
-export interface SubscriptionDto {
-  hostname: string;
-  hasActivationKey: boolean;
-}
-
-export interface UpdateSubscriptionRequest {
-  hostname: string;
-  activationKey: string;
 }
 
 export interface TelemetrySample {
@@ -78,7 +69,9 @@ export function emptyDevice(): UpsertDeviceRequest {
   return {
     name: '',
     transport: 'preview',
+    hostname: 'wagocloud.azure-devices.net',
     cloudDeviceId: '',
+    activationKey: '',
     telemetryIntervalMs: 5000,
     collectionId: 0,
     collectionName: 'ProcessData',

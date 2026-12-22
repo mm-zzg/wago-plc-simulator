@@ -474,17 +474,6 @@ footer {
   box-shadow: 0 24px 80px rgb(0 0 0 / 28%);
 }
 
-.editor-modal.subscription-modal {
-  width: min(620px, 100%);
-}
-
-.subscription-intro {
-  margin: 0 0 18px;
-  color: #627067;
-  font-size: 12px;
-  line-height: 1.6;
-}
-
 .editor-header {
   display: flex;
   align-items: center;

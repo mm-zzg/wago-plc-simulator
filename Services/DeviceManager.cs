@@ -12,8 +12,6 @@ public sealed class DeviceManager
     private readonly ConcurrentDictionary<Guid, DeviceRuntime> _devices = new();
     private readonly ISimulatorConfigurationStore _store;
     private readonly TelemetryTransportFactory _transportFactory;
-    private string _hostname = SubscriptionSettings.CreateDefault().Hostname;
-    private string _activationKey = string.Empty;
 
     public DeviceManager(ISimulatorConfigurationStore store, TelemetryTransportFactory transportFactory)
     {
@@ -28,44 +26,11 @@ public sealed class DeviceManager
 
     public DeviceDto Get(Guid id) => GetRequired(id).Snapshot();
 
-    public SubscriptionDto GetSubscription() => new()
-    {
-        Hostname = _hostname,
-        HasActivationKey = !string.IsNullOrWhiteSpace(_activationKey)
-    };
-
-    public async Task<SubscriptionDto> UpdateSubscriptionAsync(
-        UpdateSubscriptionRequest request,
-        CancellationToken cancellationToken)
-    {
-        var hostname = request.Hostname.Trim();
-        if (string.IsNullOrWhiteSpace(hostname) || Uri.CheckHostName(hostname) == UriHostNameType.Unknown)
-            throw new ValidationException("A valid IoT Hub hostname is required.");
-
-        var cloudRuntimes = _devices.Values
-            .Where(runtime => runtime.Definition.Transport == DeviceTransport.WagoCloud)
-            .ToArray();
-        await Task.WhenAll(cloudRuntimes.Select(runtime => runtime.StopAsync(cancellationToken)));
-
-        _hostname = hostname;
-        if (!string.IsNullOrWhiteSpace(request.ActivationKey))
-            _activationKey = request.ActivationKey.Trim();
-
-        foreach (var runtime in _devices.Values)
-            ApplySubscription(runtime.Definition);
-
-        await _store.SaveSubscriptionAsync(
-            new SubscriptionSettings { Hostname = _hostname },
-            cancellationToken);
-        return GetSubscription();
-    }
-
     public async Task<DeviceDto> CreateAsync(
         UpsertDeviceRequest request,
         CancellationToken cancellationToken)
     {
         var definition = Map(request, Guid.NewGuid());
-        ApplySubscription(definition);
         DeviceValidator.Validate(definition, requireActivationKey: true);
         ValidateUnique(definition);
 
@@ -84,7 +49,8 @@ public sealed class DeviceManager
     {
         var current = GetRequired(id);
         var definition = Map(request, id);
-        ApplySubscription(definition);
+        if (definition.Transport == DeviceTransport.WagoCloud && string.IsNullOrWhiteSpace(definition.ActivationKey))
+            definition.ActivationKey = current.Definition.ActivationKey;
         DeviceValidator.Validate(definition, requireActivationKey: true);
         ValidateUnique(definition);
 
@@ -122,6 +88,9 @@ public sealed class DeviceManager
 
     public async Task<IReadOnlyList<DeviceDto>> StartAllAsync(CancellationToken cancellationToken)
     {
+        foreach (var runtime in _devices.Values)
+            DeviceValidator.Validate(runtime.Definition, requireActivationKey: true);
+
         await Task.WhenAll(_devices.Values.Select(runtime => runtime.StartAsync(cancellationToken)));
         return GetAll();
     }
@@ -137,10 +106,6 @@ public sealed class DeviceManager
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
-        var subscription = await _store.LoadSubscriptionAsync(cancellationToken);
-        _hostname = subscription.Hostname;
-        _activationKey = string.Empty;
-
         var definitions = await _store.LoadDevicesAsync(cancellationToken);
         if (definitions.Count == 0)
         {
@@ -154,7 +119,7 @@ public sealed class DeviceManager
 
         foreach (var definition in definitions)
         {
-            ApplySubscription(definition);
+            definition.ActivationKey = string.Empty;
             DeviceValidator.Validate(definition);
             _devices[definition.Id] = new DeviceRuntime(definition, _transportFactory);
         }
@@ -172,14 +137,6 @@ public sealed class DeviceManager
             ? runtime
             : throw new KeyNotFoundException($"Device '{id}' does not exist.");
 
-    private void ApplySubscription(DeviceDefinition definition)
-    {
-        definition.Hostname = _hostname;
-        definition.ActivationKey = definition.Transport == DeviceTransport.WagoCloud
-            ? _activationKey
-            : string.Empty;
-    }
-
     private void ValidateUnique(DeviceDefinition candidate)
     {
         var others = _devices.Values
@@ -192,8 +149,9 @@ public sealed class DeviceManager
 
         if (candidate.Transport == DeviceTransport.WagoCloud && others.Any(device =>
                 device.Transport == DeviceTransport.WagoCloud &&
+                string.Equals(device.Hostname, candidate.Hostname, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(device.CloudDeviceId, candidate.CloudDeviceId, StringComparison.OrdinalIgnoreCase)))
-            throw new ValidationException($"Cloud device ID '{candidate.CloudDeviceId}' is already assigned to another simulator.");
+            throw new ValidationException($"Cloud device ID '{candidate.CloudDeviceId}' is already assigned on hostname '{candidate.Hostname}'.");
     }
 
     private Task SaveAsync(CancellationToken cancellationToken) =>
@@ -206,7 +164,11 @@ public sealed class DeviceManager
         Id = id,
         Name = request.Name.Trim(),
         Transport = request.Transport,
+        Hostname = request.Hostname.Trim(),
         CloudDeviceId = request.CloudDeviceId.Trim(),
+        ActivationKey = request.Transport == DeviceTransport.WagoCloud
+            ? request.ActivationKey.Trim()
+            : string.Empty,
         TelemetryIntervalMs = request.TelemetryIntervalMs,
         CollectionId = request.CollectionId,
         CollectionName = request.CollectionName.Trim(),

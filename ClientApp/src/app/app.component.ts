@@ -5,10 +5,8 @@ import { Subscription, interval } from 'rxjs';
 import { DeviceApiService } from './services/device-api.service';
 import {
   DeviceDto,
-  SubscriptionDto,
   TagDefinition,
   TelemetrySample,
-  UpdateSubscriptionRequest,
   UpsertDeviceRequest,
   emptyDevice
 } from './services/device.models';
@@ -27,20 +25,17 @@ export class AppComponent implements OnInit, OnDestroy {
 
   devices: DeviceDto[] = [];
   history: TelemetrySample[] = [];
-  subscription: SubscriptionDto | null = null;
   selectedId: string | null = null;
   editor: UpsertDeviceRequest | null = null;
-  subscriptionEditor: UpdateSubscriptionRequest | null = null;
   editingId: string | null = null;
+  editorHasActivationKey = false;
   busy = false;
   error = '';
   editorError = '';
-  subscriptionError = '';
   notice = '';
 
   ngOnInit(): void {
     this.refresh();
-    this.loadSubscription();
     this.polling = interval(2000).subscribe(() => {
       this.refresh(true);
       if (this.selectedId) {
@@ -100,16 +95,20 @@ export class AppComponent implements OnInit, OnDestroy {
 
   openNew(): void {
     this.editingId = null;
+    this.editorHasActivationKey = false;
     this.editor = emptyDevice();
     this.editorError = '';
   }
 
   openEdit(device: DeviceDto): void {
     this.editingId = device.id;
+    this.editorHasActivationKey = device.hasActivationKey;
     this.editor = {
       name: device.name,
       transport: device.transport,
+      hostname: device.hostname,
       cloudDeviceId: device.cloudDeviceId,
+      activationKey: '',
       telemetryIntervalMs: device.telemetryIntervalMs,
       collectionId: device.collectionId,
       collectionName: device.collectionName,
@@ -123,43 +122,8 @@ export class AppComponent implements OnInit, OnDestroy {
   closeEditor(): void {
     this.editor = null;
     this.editingId = null;
+    this.editorHasActivationKey = false;
     this.editorError = '';
-  }
-
-  openSubscription(): void {
-    this.subscriptionEditor = {
-      hostname: this.subscription?.hostname ?? 'wagocloud.azure-devices.net',
-      activationKey: ''
-    };
-    this.subscriptionError = '';
-  }
-
-  closeSubscriptionEditor(): void {
-    this.subscriptionEditor = null;
-    this.subscriptionError = '';
-  }
-
-  saveSubscription(): void {
-    if (!this.subscriptionEditor) return;
-
-    this.busy = true;
-    this.subscriptionError = '';
-    const request = this.subscriptionEditor;
-    this.api.updateSubscription(request).subscribe({
-      next: subscription => {
-        this.busy = false;
-        this.subscription = subscription;
-        this.closeSubscriptionEditor();
-        this.notice = 'Shared WAGO Cloud subscription saved. Cloud devices must be restarted.';
-        this.refresh();
-        this.changes.detectChanges();
-      },
-      error: error => {
-        this.busy = false;
-        this.subscriptionError = this.errorMessage(error);
-        this.changes.detectChanges();
-      }
-    });
   }
 
   saveEditor(): void {
@@ -271,19 +235,6 @@ export class AppComponent implements OnInit, OnDestroy {
     if (typeof value === 'boolean') return value ? 'true' : 'false';
     if (typeof value === 'number') return value.toLocaleString(undefined, { maximumFractionDigits: 3 });
     return String(value);
-  }
-
-  private loadSubscription(): void {
-    this.api.getSubscription().subscribe({
-      next: subscription => {
-        this.subscription = subscription;
-        this.changes.detectChanges();
-      },
-      error: error => {
-        this.error = this.errorMessage(error);
-        this.changes.detectChanges();
-      }
-    });
   }
 
   private loadHistory(id: string, silent = false): void {
