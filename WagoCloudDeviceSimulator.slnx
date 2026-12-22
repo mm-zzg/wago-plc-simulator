@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/tests/">
+    <Project Path="tests/WagoCloudDeviceSimulator.Tests/WagoCloudDeviceSimulator.Tests.csproj" />
+  </Folder>
+  <Project Path="WagoCloudDeviceSimulator.csproj" />
+</Solution>

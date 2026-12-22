@@ -1,0 +1,396 @@
+﻿using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Hosting;
+using WagoCloudDeviceSimulator.Contracts;
+using WagoCloudDeviceSimulator.Data;
+using WagoCloudDeviceSimulator.Models;
+using WagoCloudDeviceSimulator.Services;
+using WagoCloudDeviceSimulator.Transports;
+
+namespace WagoCloudDeviceSimulator.Tests;
+
+[TestClass]
+public sealed class SignalGeneratorTests
+{
+    private static readonly DateTimeOffset StartedAt = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    [TestMethod]
+    public void Sine_starts_at_midpoint_and_reaches_maximum_after_quarter_period()
+    {
+        var generator = new SignalGenerator(StartedAt);
+        var device = DeviceWith(new TagDefinition
+        {
+            Name = "Temperature",
+            ValueType = TagValueType.Real,
+            Signal = SignalKind.Sine,
+            Minimum = 10,
+            Maximum = 30,
+            PeriodSeconds = 60
+        });
+
+        var initial = generator.Next(device, StartedAt);
+        var quarterPeriod = generator.Next(device, StartedAt.AddSeconds(15));
+
+        Assert.AreEqual(20d, initial.Values["Temperature"]);
+        Assert.AreEqual(30d, quarterPeriod.Values["Temperature"]);
+    }
+
+    [TestMethod]
+    public void Counter_wraps_to_minimum()
+    {
+        var generator = new SignalGenerator(StartedAt);
+        var device = DeviceWith(new TagDefinition
+        {
+            Name = "Count",
+            ValueType = TagValueType.Dword,
+            Signal = SignalKind.Counter,
+            Minimum = 1,
+            Maximum = 2
+        });
+
+        Assert.AreEqual(1L, generator.Next(device, StartedAt).Values["Count"]);
+        Assert.AreEqual(2L, generator.Next(device, StartedAt.AddSeconds(1)).Values["Count"]);
+        Assert.AreEqual(1L, generator.Next(device, StartedAt.AddSeconds(2)).Values["Count"]);
+    }
+
+    [TestMethod]
+    public void Random_walk_is_clamped_to_configured_range()
+    {
+        var generator = new SignalGenerator(StartedAt);
+        var device = DeviceWith(new TagDefinition
+        {
+            Name = "Pressure",
+            ValueType = TagValueType.Real,
+            Signal = SignalKind.RandomWalk,
+            Minimum = 1,
+            Maximum = 2
+        });
+
+        for (var index = 0; index < 100; index++)
+        {
+            var value = Convert.ToDouble(generator.Next(device, StartedAt.AddSeconds(index)).Values["Pressure"]);
+            Assert.IsGreaterThanOrEqualTo(1d, value);
+            Assert.IsLessThanOrEqualTo(2d, value);
+        }
+    }
+
+    [TestMethod]
+    public void Toggle_alternates_boolean_value()
+    {
+        var generator = new SignalGenerator(StartedAt);
+        var device = DeviceWith(new TagDefinition
+        {
+            Name = "Running",
+            ValueType = TagValueType.Bool,
+            Signal = SignalKind.Toggle,
+            Minimum = 0,
+            Maximum = 1,
+            PeriodSeconds = 10
+        });
+
+        Assert.IsFalse((bool)generator.Next(device, StartedAt).Values["Running"]!);
+        Assert.IsTrue((bool)generator.Next(device, StartedAt.AddSeconds(10)).Values["Running"]!);
+        Assert.IsFalse((bool)generator.Next(device, StartedAt.AddSeconds(20)).Values["Running"]!);
+    }
+
+    private static DeviceDefinition DeviceWith(TagDefinition tag) => new() { Tags = [tag] };
+}
+
+[TestClass]
+public sealed class WagoProtocolMessagesTests
+{
+    [TestMethod]
+    public void Tag_configuration_declares_collection_and_typed_tags()
+    {
+        var device = DeviceDefinition.CreatePreview("Line A");
+
+        var json = Serialize(WagoProtocolMessages.TagConfiguration(device, "1.5.0"));
+        var collection = json.RootElement.GetProperty("Collections")[0];
+
+        Assert.AreEqual("TagConfiguration", json.RootElement.GetProperty("MessageType").GetString());
+        Assert.AreEqual("1.5.0", json.RootElement.GetProperty("WagoProtocol").GetString());
+        Assert.AreEqual("ProcessData", collection.GetProperty("CollectionName").GetString());
+        Assert.AreEqual("iec_only", collection.GetProperty("SamplingControl").GetString());
+        Assert.AreEqual("real", collection.GetProperty("TagData")[0].GetProperty("ValueType").GetString());
+        Assert.AreEqual("dword", collection.GetProperty("TagData")[2].GetProperty("ValueType").GetString());
+    }
+
+    [TestMethod]
+    public void Tag_values_uses_wago_protocol_envelope()
+    {
+        var device = DeviceDefinition.CreatePreview("Line A");
+        var sample = new TelemetrySample(
+            new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            new Dictionary<string, object?> { ["Temperature"] = 22.5 });
+
+        var json = Serialize(WagoProtocolMessages.TagValues(device, sample, "1.5.0"));
+        var data = json.RootElement.GetProperty("TagData")[0];
+
+        Assert.AreEqual("TagValues", json.RootElement.GetProperty("MessageType").GetString());
+        Assert.AreEqual(0, json.RootElement.GetProperty("CollectionId").GetInt32());
+        Assert.AreEqual(22.5, data.GetProperty("Values").GetProperty("Temperature").GetDouble());
+        Assert.EndsWith("+00:00", data.GetProperty("Time").GetString());
+    }
+
+    private static JsonDocument Serialize(object message) =>
+        JsonDocument.Parse(WagoProtocolMessages.Serialize(message));
+}
+
+[TestClass]
+public sealed class DeviceValidatorTests
+{
+    [TestMethod]
+    public void Cloud_device_requires_shared_activation_key_when_starting()
+    {
+        var device = DeviceDefinition.CreatePreview("Cloud device");
+        device.Transport = DeviceTransport.WagoCloud;
+        device.CloudDeviceId = "cloud-device-1";
+
+        Assert.ThrowsExactly<ValidationException>(() =>
+            DeviceValidator.Validate(device, requireActivationKey: true));
+    }
+
+    [TestMethod]
+    public void Duplicate_tag_names_are_rejected_case_insensitively()
+    {
+        var device = DeviceDefinition.CreatePreview("Invalid device");
+        device.Tags =
+        [
+            new TagDefinition { Name = "Temperature" },
+            new TagDefinition { Name = "temperature" }
+        ];
+
+        Assert.ThrowsExactly<ValidationException>(() => DeviceValidator.Validate(device));
+    }
+}
+
+[TestClass]
+public sealed class DeviceManagerTests
+{
+    [TestMethod]
+    public async Task Multiple_preview_devices_generate_independent_telemetry()
+    {
+        var manager = new DeviceManager(new InMemoryConfigurationStore(), new TelemetryTransportFactory());
+        await manager.InitializeAsync(CancellationToken.None);
+
+        var first = await manager.CreateAsync(Request("Test Line A"), CancellationToken.None);
+        var second = await manager.CreateAsync(Request("Test Line B"), CancellationToken.None);
+        await manager.StartAllAsync(CancellationToken.None);
+        await Task.Delay(900);
+        await manager.StopAllAsync(CancellationToken.None);
+
+        Assert.IsGreaterThan(0L, manager.Get(first.Id).MessagesSent);
+        Assert.IsGreaterThan(0L, manager.Get(second.Id).MessagesSent);
+        Assert.AreEqual(DeviceStatus.Stopped, manager.Get(first.Id).Status);
+        Assert.IsNotEmpty(manager.GetTelemetry(first.Id, 10));
+    }
+
+    [TestMethod]
+    public async Task Subscription_is_shared_and_blank_key_update_preserves_in_memory_key()
+    {
+        var manager = new DeviceManager(new InMemoryConfigurationStore(), new TelemetryTransportFactory());
+        await manager.InitializeAsync(CancellationToken.None);
+        await manager.UpdateSubscriptionAsync(new UpdateSubscriptionRequest
+        {
+            Hostname = "first.azure-devices.net",
+            ActivationKey = "shared-secret"
+        }, CancellationToken.None);
+
+        var device = await manager.CreateAsync(
+            Request("Cloud Line A", "cloud-line-a"),
+            CancellationToken.None);
+        await manager.UpdateSubscriptionAsync(new UpdateSubscriptionRequest
+        {
+            Hostname = "second.azure-devices.net"
+        }, CancellationToken.None);
+
+        var updated = manager.Get(device.Id);
+        Assert.AreEqual("second.azure-devices.net", updated.Hostname);
+        Assert.IsTrue(updated.HasActivationKey);
+        Assert.AreEqual("cloud-line-a", updated.CloudDeviceId);
+        Assert.AreEqual("second.azure-devices.net", manager.GetSubscription().Hostname);
+    }
+
+    private static UpsertDeviceRequest Request(string name, string? cloudDeviceId = null) => new()
+    {
+        Name = name,
+        Transport = cloudDeviceId is null ? DeviceTransport.Preview : DeviceTransport.WagoCloud,
+        CloudDeviceId = cloudDeviceId ?? string.Empty,
+        TelemetryIntervalMs = 500,
+        Tags = TagDefinition.CreateDefaults()
+    };
+
+    private sealed class InMemoryConfigurationStore : ISimulatorConfigurationStore
+    {
+        private IReadOnlyList<DeviceDefinition> _devices = [];
+        private SubscriptionSettings _subscription = SubscriptionSettings.CreateDefault();
+
+        public Task<IReadOnlyList<DeviceDefinition>> LoadDevicesAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(_devices);
+
+        public Task SaveDevicesAsync(
+            IReadOnlyCollection<DeviceDefinition> devices,
+            CancellationToken cancellationToken)
+        {
+            _devices = devices.Select(device => device.Clone()).ToArray();
+            return Task.CompletedTask;
+        }
+
+        public Task<SubscriptionSettings> LoadSubscriptionAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(_subscription);
+
+        public Task SaveSubscriptionAsync(
+            SubscriptionSettings subscription,
+            CancellationToken cancellationToken)
+        {
+            _subscription = subscription;
+            return Task.CompletedTask;
+        }
+    }
+}
+
+[TestClass]
+public sealed class SqliteConfigurationStoreTests
+{
+    [TestMethod]
+    public async Task Devices_tags_and_subscription_roundtrip_without_persisting_activation_key()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var store = CreateStore(directory, out var connectionString);
+            var device = DeviceDefinition.CreatePreview("SQLite device");
+            device.Transport = DeviceTransport.WagoCloud;
+            device.CloudDeviceId = "sqlite-device";
+            device.Hostname = "ignored-device-hostname";
+            device.ActivationKey = "do-not-persist-this-key";
+
+            await store.SaveDevicesAsync([device], CancellationToken.None);
+            await store.SaveSubscriptionAsync(new SubscriptionSettings
+            {
+                Hostname = "shared.azure-devices.net"
+            }, CancellationToken.None);
+
+            var loaded = (await store.LoadDevicesAsync(CancellationToken.None)).Single();
+            var subscription = await store.LoadSubscriptionAsync(CancellationToken.None);
+
+            Assert.HasCount(4, loaded.Tags);
+            Assert.AreEqual("sqlite-device", loaded.CloudDeviceId);
+            Assert.AreEqual(string.Empty, loaded.ActivationKey);
+            Assert.AreNotEqual("ignored-device-hostname", loaded.Hostname);
+            Assert.AreEqual("shared.azure-devices.net", subscription.Hostname);
+            await AssertTableDoesNotContainColumn(connectionString, "Devices", "ActivationKey");
+            await AssertTableDoesNotContainColumn(connectionString, "Devices", "Hostname");
+            await AssertTableDoesNotContainColumn(connectionString, "Subscriptions", "ActivationKey");
+        }
+        finally
+        {
+            Cleanup(directory);
+        }
+    }
+
+    [TestMethod]
+    public async Task Existing_json_devices_are_imported_once()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var appData = Path.Combine(directory, "App_Data");
+            Directory.CreateDirectory(appData);
+            var device = DeviceDefinition.CreatePreview("Legacy JSON device");
+            var json = JsonSerializer.Serialize(new[]
+            {
+                new
+                {
+                    id = device.Id,
+                    name = device.Name,
+                    transport = "preview",
+                    hostname = "legacy.azure-devices.net",
+                    cloudDeviceId = "",
+                    telemetryIntervalMs = 5000,
+                    collectionId = 0,
+                    collectionName = "ProcessData",
+                    orderNumber = "750-8202",
+                    firmwareVersion = "04.06.10",
+                    tags = device.Tags
+                }
+            });
+            await File.WriteAllTextAsync(Path.Combine(appData, "devices.json"), json);
+            var store = CreateStore(directory, out _);
+
+            var firstLoad = await store.LoadDevicesAsync(CancellationToken.None);
+            var secondLoad = await store.LoadDevicesAsync(CancellationToken.None);
+            var subscription = await store.LoadSubscriptionAsync(CancellationToken.None);
+
+            Assert.HasCount(1, firstLoad);
+            Assert.HasCount(1, secondLoad);
+            Assert.AreEqual("Legacy JSON device", firstLoad[0].Name);
+            Assert.HasCount(4, firstLoad[0].Tags);
+            Assert.AreEqual("legacy.azure-devices.net", subscription.Hostname);
+        }
+        finally
+        {
+            Cleanup(directory);
+        }
+    }
+
+    private static SqliteConfigurationStore CreateStore(string directory, out string connectionString)
+    {
+        connectionString = $"Data Source={Path.Combine(directory, "simulator.db")}";
+        var options = new DbContextOptionsBuilder<SimulatorDbContext>()
+            .UseSqlite(connectionString)
+            .Options;
+        return new SqliteConfigurationStore(
+            new TestDbContextFactory(options),
+            new TestHostEnvironment(directory));
+    }
+
+    private static string CreateTempDirectory()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"wago-simulator-tests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        return directory;
+    }
+
+    private static async Task AssertTableDoesNotContainColumn(
+        string connectionString,
+        string table,
+        string column)
+    {
+        await using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"PRAGMA table_info({table})";
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            Assert.AreNotEqual(column, reader.GetString(1));
+        }
+    }
+
+    private static void Cleanup(string directory)
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(directory))
+            Directory.Delete(directory, recursive: true);
+    }
+
+    private sealed class TestDbContextFactory(DbContextOptions<SimulatorDbContext> options)
+        : IDbContextFactory<SimulatorDbContext>
+    {
+        public SimulatorDbContext CreateDbContext() => new(options);
+
+        public Task<SimulatorDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new SimulatorDbContext(options));
+    }
+
+    private sealed class TestHostEnvironment(string contentRootPath) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = "Test";
+        public string ApplicationName { get; set; } = "WagoCloudDeviceSimulator.Tests";
+        public string ContentRootPath { get; set; } = contentRootPath;
+        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = null!;
+    }
+}

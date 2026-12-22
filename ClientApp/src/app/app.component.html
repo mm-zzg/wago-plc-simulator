@@ -1,0 +1,392 @@
+<div class="app-shell">
+  <header class="topbar">
+    <div class="brand-block">
+      <div class="brand-mark" aria-hidden="true">W</div>
+      <div>
+        <h1>WAGO Cloud Device Simulator</h1>
+        <p>Multi-device telemetry lab · Angular + ASP.NET Core</p>
+      </div>
+    </div>
+    <div class="live-indicator"><span></span> Live monitor</div>
+  </header>
+
+  <main>
+    @if (error) {
+      <div class="alert error-alert" role="alert">{{ error }}</div>
+    }
+    @if (notice) {
+      <div class="alert notice-alert" role="status">{{ notice }}</div>
+    }
+
+    <section class="summary-grid" aria-label="Simulator summary">
+      <article class="summary-card">
+        <span class="summary-label">Configured devices</span>
+        <strong>{{ devices.length }}</strong>
+        <small>Independent device runtimes</small>
+      </article>
+      <article class="summary-card accent-green">
+        <span class="summary-label">Publishing</span>
+        <strong>{{ runningCount }}</strong>
+        <small>Connected and generating data</small>
+      </article>
+      <article class="summary-card accent-amber">
+        <span class="summary-label">Needs attention</span>
+        <strong>{{ faultedCount }}</strong>
+        <small>Automatic retry with backoff</small>
+      </article>
+      <article class="summary-card accent-blue">
+        <span class="summary-label">Messages sent</span>
+        <strong>{{ messagesSent | number }}</strong>
+        <small>Since the application started</small>
+      </article>
+    </section>
+
+    <section class="workspace-panel">
+      <div class="toolbar">
+        <div>
+          <h2>Device fleet</h2>
+          <p>Preview locally or publish with WAGO Protocol over MQTT/TLS.</p>
+        </div>
+        <div class="toolbar-actions">
+          <button class="button secondary" type="button" (click)="openSubscription()" [disabled]="busy">⚙ Subscription</button>
+          <button class="button secondary" type="button" (click)="startAll()" [disabled]="busy || devices.length === 0">▶ Start all</button>
+          <button class="button secondary" type="button" (click)="stopAll()" [disabled]="busy || devices.length === 0">■ Stop all</button>
+          <button class="button primary" type="button" (click)="openNew()" [disabled]="busy">＋ Add device</button>
+        </div>
+      </div>
+
+      <div class="workspace-grid">
+        <div class="device-list">
+          @for (device of devices; track device.id) {
+            <article class="device-card" [class.selected]="device.id === selectedId">
+              <button class="device-heading" type="button" (click)="selectDevice(device.id)">
+                <span class="device-icon" aria-hidden="true">▣</span>
+                <span class="device-title">
+                  <strong>{{ device.name }}</strong>
+                  <small>{{ device.transport === 'wagoCloud' ? device.cloudDeviceId : 'Local preview transport' }}</small>
+                </span>
+                <span class="status-badge status-{{ device.status }}"><i></i>{{ device.status }}</span>
+              </button>
+
+              <div class="device-meta">
+                <span><b>{{ device.tags.length }}</b> tags</span>
+                <span><b>{{ device.telemetryIntervalMs / 1000 | number:'1.0-1' }}s</b> interval</span>
+                <span><b>{{ device.messagesSent | number }}</b> sent</span>
+              </div>
+
+              @if (device.lastError) {
+                <p class="device-error" [title]="device.lastError">{{ device.lastError }}</p>
+              }
+
+              <div class="device-actions">
+                @if (device.status === 'stopped') {
+                  <button class="text-button start" type="button" (click)="start(device)" [disabled]="busy">▶ Start</button>
+                } @else {
+                  <button class="text-button" type="button" (click)="stop(device)" [disabled]="busy">■ Stop</button>
+                }
+                <button class="text-button" type="button" (click)="openEdit(device)" [disabled]="busy">Edit</button>
+                <button class="text-button danger" type="button" (click)="delete(device)" [disabled]="busy">Delete</button>
+              </div>
+            </article>
+          } @empty {
+            <div class="empty-state">
+              <span>▣</span>
+              <h3>No devices configured</h3>
+              <p>Add your first simulated controller to begin.</p>
+              <button class="button primary" type="button" (click)="openNew()">＋ Add device</button>
+            </div>
+          }
+        </div>
+
+        <aside class="detail-panel">
+          @if (selectedDevice; as selected) {
+            <div class="detail-header">
+              <div>
+                <span class="eyebrow">Live device view</span>
+                <h2>{{ selected.name }}</h2>
+              </div>
+              <span class="protocol-pill">{{ selected.transport === 'wagoCloud' ? 'WAGO Cloud' : 'Preview' }}</span>
+            </div>
+
+            <dl class="detail-facts">
+              <div><dt>Collection</dt><dd>{{ selected.collectionName }} / {{ selected.collectionId }}</dd></div>
+              <div><dt>Controller</dt><dd>{{ selected.orderNumber }}</dd></div>
+              <div><dt>Last telemetry</dt><dd>{{ selected.lastTelemetryAt ? (selected.lastTelemetryAt | date:'HH:mm:ss') : 'Not sent yet' }}</dd></div>
+              <div><dt>Cloud credential</dt><dd>{{ selected.transport === 'preview' ? 'Not required' : (selected.hasActivationKey ? 'Loaded in memory' : 'Missing') }}</dd></div>
+            </dl>
+
+            <h3 class="section-title">Current tag values</h3>
+            <div class="tag-value-grid">
+              @for (tag of selected.tags; track tag.name) {
+                <div class="tag-value-card">
+                  <span>{{ tag.name }}</span>
+                  <strong>{{ formatValue(valueFor(selected, tag.name)) }} <small>{{ tag.unit }}</small></strong>
+                  <em>{{ tag.signal }}</em>
+                </div>
+              }
+            </div>
+
+            <div class="history-heading">
+              <h3 class="section-title">Recent telemetry</h3>
+              <span>Newest first</span>
+            </div>
+            @if (history.length > 0) {
+              <div class="table-scroll">
+                <table class="telemetry-table">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      @for (tag of selected.tags; track tag.name) {
+                        <th>{{ tag.name }}</th>
+                      }
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (sample of history; track sample.timestamp) {
+                      <tr>
+                        <td>{{ sample.timestamp | date:'HH:mm:ss' }}</td>
+                        @for (tag of selected.tags; track tag.name) {
+                          <td>{{ formatValue(sample.values[tag.name]) }}</td>
+                        }
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            } @else {
+              <div class="inline-empty">Start this device to see its telemetry stream.</div>
+            }
+          } @else {
+            <div class="empty-state compact">
+              <span>◎</span>
+              <h3>Select a device</h3>
+              <p>Current values and recent telemetry will appear here.</p>
+            </div>
+          }
+        </aside>
+      </div>
+    </section>
+
+    <footer>
+      <span>Local preview requires no cloud account.</span>
+      <span>Activation keys are never persisted or returned by the API.</span>
+    </footer>
+  </main>
+</div>
+
+@if (editor; as draft) {
+  <div class="modal-backdrop" (click)="closeEditor()">
+    <section class="editor-modal" role="dialog" aria-modal="true" [attr.aria-label]="editingId ? 'Edit device' : 'Add device'" (click)="$event.stopPropagation()">
+      <div class="editor-header">
+        <div>
+          <span class="eyebrow">Device configuration</span>
+          <h2>{{ editingId ? 'Edit simulated device' : 'Add simulated device' }}</h2>
+        </div>
+        <button class="icon-button" type="button" (click)="closeEditor()" aria-label="Close">×</button>
+      </div>
+
+      <form (ngSubmit)="saveEditor()" #deviceForm="ngForm">
+        <div class="editor-body">
+          @if (editorError) {
+            <div class="alert error-alert" role="alert">{{ editorError }}</div>
+          }
+
+          <div class="form-grid">
+            <label class="field full-width">
+              <span>Device name</span>
+              <input name="deviceName" [(ngModel)]="draft.name" maxlength="80" required placeholder="e.g. Filling Line 01" />
+            </label>
+            <label class="field">
+              <span>Transport</span>
+              <select name="transport" [(ngModel)]="draft.transport">
+                <option value="preview">Local preview</option>
+                <option value="wagoCloud">WAGO Cloud</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Publish interval (ms)</span>
+              <input name="interval" type="number" [(ngModel)]="draft.telemetryIntervalMs" min="500" max="300000" step="500" required />
+            </label>
+            <label class="field">
+              <span>Collection name</span>
+              <input name="collectionName" [(ngModel)]="draft.collectionName" maxlength="80" required />
+            </label>
+            <label class="field">
+              <span>Collection ID</span>
+              <input name="collectionId" type="number" [(ngModel)]="draft.collectionId" min="0" max="255" required />
+            </label>
+            <label class="field">
+              <span>Order number</span>
+              <input name="orderNumber" [(ngModel)]="draft.orderNumber" maxlength="40" />
+            </label>
+            <label class="field">
+              <span>Firmware version</span>
+              <input name="firmwareVersion" [(ngModel)]="draft.firmwareVersion" maxlength="40" />
+            </label>
+          </div>
+
+          @if (draft.transport === 'wagoCloud') {
+            <section class="cloud-settings">
+              <div class="section-heading">
+                <h3>WAGO Cloud device identity</h3>
+                <span>Uses the shared subscription</span>
+              </div>
+              <div class="form-grid">
+                <label class="field full-width">
+                  <span>Cloud device ID</span>
+                  <input name="cloudDeviceId" [(ngModel)]="draft.cloudDeviceId" required autocomplete="off" />
+                </label>
+              </div>
+              <p class="security-note">
+                Hostname: <strong>{{ subscription?.hostname ?? 'Loading…' }}</strong><br />
+                Shared activation key: {{ subscription?.hasActivationKey ? 'loaded in memory' : 'missing' }}.
+                Manage these values with the Subscription button in the fleet toolbar.
+              </p>
+            </section>
+          }
+
+          <section class="tag-editor">
+            <div class="section-heading">
+              <div>
+                <h3>Telemetry tags</h3>
+                <span>1–50 tags · unique PLC-safe names</span>
+              </div>
+              <button class="button secondary small" type="button" (click)="addTag()">＋ Add tag</button>
+            </div>
+
+            <div class="tag-editor-list">
+              @for (tag of draft.tags; track $index; let index = $index) {
+                <div class="tag-editor-row">
+                  <div class="tag-row-title">
+                    <strong>Tag {{ index + 1 }}</strong>
+                    <button class="icon-button subtle" type="button" (click)="removeTag(index)" [disabled]="draft.tags.length === 1" aria-label="Remove tag">×</button>
+                  </div>
+                  <div class="tag-form-grid">
+                    <label class="field">
+                      <span>Name</span>
+                      <input [name]="'tagName' + index" [(ngModel)]="tag.name" required pattern="[A-Za-z_][A-Za-z0-9_]{0,63}" />
+                    </label>
+                    <label class="field">
+                      <span>Unit</span>
+                      <input [name]="'tagUnit' + index" [(ngModel)]="tag.unit" maxlength="24" />
+                    </label>
+                    <label class="field">
+                      <span>Data type</span>
+                      <select [name]="'tagType' + index" [(ngModel)]="tag.valueType" (ngModelChange)="tagTypeChanged(tag)">
+                        <option value="real">REAL</option>
+                        <option value="dword">DWORD</option>
+                        <option value="bool">BOOL</option>
+                        <option value="string">STRING</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>Signal</span>
+                      <select [name]="'tagSignal' + index" [(ngModel)]="tag.signal">
+                        @if (tag.valueType !== 'bool' && tag.valueType !== 'string') {
+                          <option value="sine">Sine wave</option>
+                          <option value="randomWalk">Random walk</option>
+                          <option value="counter">Counter</option>
+                          <option value="toggle">Toggle range</option>
+                        }
+                        @if (tag.valueType === 'real' || tag.valueType === 'dword') {
+                          <option value="constant">Constant</option>
+                        }
+                        @if (tag.valueType === 'bool' || tag.valueType === 'string') {
+                          <option value="constant">Constant</option>
+                        }
+                        @if (tag.valueType === 'bool') {
+                          <option value="toggle">Toggle</option>
+                        }
+                      </select>
+                    </label>
+                    @if (tag.valueType !== 'string' && tag.valueType !== 'bool') {
+                      <label class="field">
+                        <span>Minimum</span>
+                        <input [name]="'tagMin' + index" type="number" [(ngModel)]="tag.minimum" step="any" required />
+                      </label>
+                      <label class="field">
+                        <span>Maximum</span>
+                        <input [name]="'tagMax' + index" type="number" [(ngModel)]="tag.maximum" step="any" required />
+                      </label>
+                    }
+                    @if (tag.signal === 'sine' || tag.signal === 'toggle') {
+                      <label class="field">
+                        <span>Period (seconds)</span>
+                        <input [name]="'tagPeriod' + index" type="number" [(ngModel)]="tag.periodSeconds" min="0.1" max="86400" step="any" required />
+                      </label>
+                    }
+                    @if (tag.signal === 'constant' && tag.valueType !== 'string') {
+                      <label class="field">
+                        <span>Constant value {{ tag.valueType === 'bool' ? '(0 / 1)' : '' }}</span>
+                        <input [name]="'tagConstant' + index" type="number" [(ngModel)]="tag.constantValue" step="any" required />
+                      </label>
+                    }
+                    @if (tag.valueType === 'string') {
+                      <label class="field full-width">
+                        <span>Text value</span>
+                        <input [name]="'tagText' + index" [(ngModel)]="tag.textValue" />
+                      </label>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+          </section>
+        </div>
+
+        <div class="editor-footer">
+          <span>Updating a device stops its active runtime.</span>
+          <div>
+            <button class="button secondary" type="button" (click)="closeEditor()" [disabled]="busy">Cancel</button>
+            <button class="button primary" type="submit" [disabled]="busy || deviceForm.invalid">{{ busy ? 'Saving…' : 'Save device' }}</button>
+          </div>
+        </div>
+      </form>
+    </section>
+  </div>
+}
+
+@if (subscriptionEditor; as subscriptionDraft) {
+  <div class="modal-backdrop" (click)="closeSubscriptionEditor()">
+    <section class="editor-modal subscription-modal" role="dialog" aria-modal="true" aria-label="Shared subscription configuration" (click)="$event.stopPropagation()">
+      <div class="editor-header">
+        <div>
+          <span class="eyebrow">Shared cloud configuration</span>
+          <h2>WAGO Cloud subscription</h2>
+        </div>
+        <button class="icon-button" type="button" (click)="closeSubscriptionEditor()" aria-label="Close">×</button>
+      </div>
+
+      <form (ngSubmit)="saveSubscription()" #subscriptionForm="ngForm">
+        <div class="editor-body">
+          @if (subscriptionError) {
+            <div class="alert error-alert" role="alert">{{ subscriptionError }}</div>
+          }
+          <p class="subscription-intro">
+            These settings are shared by every simulated WAGO Cloud device. Each device keeps only its unique cloud device ID.
+          </p>
+          <div class="form-grid">
+            <label class="field full-width">
+              <span>IoT Hub hostname</span>
+              <input name="subscriptionHostname" [(ngModel)]="subscriptionDraft.hostname" required maxlength="253" autocomplete="off" />
+            </label>
+            <label class="field full-width">
+              <span>Shared activation key</span>
+              <input name="subscriptionActivationKey" type="password" [(ngModel)]="subscriptionDraft.activationKey" autocomplete="new-password" [placeholder]="subscription?.hasActivationKey ? 'Leave blank to keep the in-memory key' : 'Paste activation key'" />
+            </label>
+          </div>
+          <p class="security-note">
+            The hostname is stored in SQLite. The activation key remains in server memory only and must be re-entered after an application restart. Saving stops all cloud devices.
+          </p>
+        </div>
+        <div class="editor-footer">
+          <span>MQTT over TLS · outbound port 8883</span>
+          <div>
+            <button class="button secondary" type="button" (click)="closeSubscriptionEditor()" [disabled]="busy">Cancel</button>
+            <button class="button primary" type="submit" [disabled]="busy || subscriptionForm.invalid">{{ busy ? 'Saving…' : 'Save subscription' }}</button>
+          </div>
+        </div>
+      </form>
+    </section>
+  </div>
+}
