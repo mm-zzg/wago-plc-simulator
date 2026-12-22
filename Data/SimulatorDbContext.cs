@@ -13,7 +13,7 @@ public sealed class SimulatorDbContext(DbContextOptions<SimulatorDbContext> opti
         {
             device.ToTable("Devices");
             device.HasKey(entity => entity.Id);
-            device.Ignore(entity => entity.ActivationKey);
+            device.Property(entity => entity.ActivationKey).HasMaxLength(512).IsRequired();
             device.Property(entity => entity.Name).HasMaxLength(80).IsRequired();
             device.Property(entity => entity.Hostname).HasMaxLength(253).IsRequired();
             device.Property(entity => entity.Transport).HasConversion<string>().HasMaxLength(32);

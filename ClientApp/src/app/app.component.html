@@ -111,7 +111,7 @@
               <div><dt>Collection</dt><dd>{{ selected.collectionName }} / {{ selected.collectionId }}</dd></div>
               <div><dt>Controller</dt><dd>{{ selected.orderNumber }}</dd></div>
               <div><dt>Last telemetry</dt><dd>{{ selected.lastTelemetryAt ? (selected.lastTelemetryAt | date:'HH:mm:ss') : 'Not sent yet' }}</dd></div>
-              <div><dt>Cloud credential</dt><dd>{{ selected.transport === 'preview' ? 'Not required' : (selected.hasActivationKey ? 'Loaded in memory' : 'Missing') }}</dd></div>
+              <div><dt>Cloud credential</dt><dd>{{ selected.transport === 'preview' ? 'Not required' : (selected.hasActivationKey ? 'Configured' : 'Missing') }}</dd></div>
             </dl>
 
             <h3 class="section-title">Current tag values</h3>
@@ -168,7 +168,7 @@
 
     <footer>
       <span>Local preview requires no cloud account.</span>
-      <span>Activation keys are never persisted or returned by the API.</span>
+      <span>Activation keys are stored in SQLite and never returned by the API.</span>
     </footer>
   </main>
 </div>
@@ -241,11 +241,11 @@
                 </label>
                 <label class="field full-width">
                   <span>Activation key</span>
-                  <input name="activationKey" type="password" [(ngModel)]="draft.activationKey" autocomplete="new-password" [required]="!editingId || !editorHasActivationKey" [placeholder]="editorHasActivationKey ? 'Leave blank to keep the in-memory key' : 'Paste device activation key'" />
+                  <input name="activationKey" type="password" [(ngModel)]="draft.activationKey" autocomplete="new-password" [required]="!editingId || !editorHasActivationKey" [placeholder]="editorHasActivationKey ? 'Leave blank to keep the saved key' : 'Paste device activation key'" />
                 </label>
               </div>
               <p class="security-note">
-                The hostname and cloud device ID are stored in SQLite. This device's activation key remains in server memory only and must be re-entered after an application restart. When editing, leave it blank to keep the current in-memory key.
+                The hostname, cloud device ID, and activation key are stored in SQLite. The activation key is never returned by the API. When editing, leave it blank to keep the current saved key.
               </p>
             </section>
           }

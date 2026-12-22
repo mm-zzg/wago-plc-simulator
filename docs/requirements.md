@@ -17,7 +17,7 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 - Support WAGO Cloud device registration credentials supplied through the UI.
 - Declare a collection and its tags before sending periodic tag values.
 - Make device state, failures, current values, and recent telemetry visible.
-- Keep cloud activation keys out of persistent configuration and API responses.
+- Persist cloud activation keys per device while excluding them from API responses and logs.
 - Preserve device definitions across application restarts.
 
 ## 3. Users and primary workflows
@@ -25,10 +25,9 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 ### 3.1 Integration engineer
 
 1. Registers one device per simulated controller in WAGO Cloud.
-2. Opens the shared subscription interface and enters the IoT Hub hostname and activation key.
-3. Assigns a unique cloud device ID to each simulated device.
-4. Configures collections, tags, signal behavior, and publish intervals.
-5. Starts one or all simulators and verifies incoming cloud data.
+2. Opens each simulated device's editor and enters its IoT Hub hostname, cloud device ID, and activation key.
+3. Configures collections, tags, signal behavior, and publish intervals.
+4. Starts one or all simulators and verifies incoming cloud data.
 
 ### 3.2 UI or backend developer
 
@@ -56,8 +55,8 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 - Sine, random-walk, counter, constant, and toggle signal generators.
 - Individual and fleet-wide start/stop operations.
 - In-memory recent telemetry, capped at 100 samples per device.
-- EF Core SQLite persistence of device, tag, and shared subscription configuration.
-- A shared subscription UI and API; individual devices retain only their cloud device IDs.
+- EF Core SQLite persistence of devices, tags, and per-device IoT Hub hostnames.
+- Per-device cloud connection fields in the device editor; activation keys persist in SQLite.
 - One-time import of legacy `App_Data/devices.json` definitions into an empty database.
 
 ### 4.2 Explicit non-goals for this version
@@ -80,12 +79,12 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 | FR-01 | The system shall create, read, update, and delete simulated devices. | REST endpoints and device editor are available. |
 | FR-02 | Each device shall have a locally unique name and a stable local GUID. | Duplicate names are rejected; IDs survive restart. |
 | FR-03 | A device shall use either `preview` or `wagoCloud` transport. | Editor exposes both options. |
-| FR-04 | A WAGO Cloud device shall store its unique cloud device ID. | The device editor contains no duplicate subscription fields. |
-| FR-05 | Duplicate WAGO Cloud device IDs shall be rejected. | Prevents two local runtimes from using the same cloud identity. |
+| FR-04 | Each WAGO Cloud device shall store its IoT Hub hostname and cloud device ID and accept its activation key in the device editor. | Per-device connection fields are available; hostname and ID persist in SQLite. |
+| FR-05 | Duplicate hostname and cloud-device-ID combinations shall be rejected. | The same cloud device ID may be used on different IoT Hub hostnames, but not twice on one hostname. |
 | FR-06 | Updating a device shall stop its current runtime before replacing its definition. | Updated devices return in the stopped state. |
-| FR-07 | Non-secret definitions shall survive an application restart. | EF Core persists devices and owned tags in `App_Data/simulator.db`. |
-| FR-08 | The system shall provide one shared subscription configuration for hostname and activation key. | `GET/PUT /api/subscription` and the Subscription dialog are available. |
-| FR-09 | Updating the shared subscription shall stop all cloud devices and apply the shared values consistently. | Cloud devices return stopped; blank key input preserves the in-memory key. |
+| FR-07 | Non-secret definitions shall survive an application restart. | EF Core persists devices, hostnames, and owned tags in `App_Data/simulator.db`. |
+| FR-08 | Each WAGO Cloud device shall have an independent activation key persisted in SQLite. | API responses expose only each device's `hasActivationKey` flag; restart tests verify key recovery. |
+| FR-09 | A blank activation key during device update shall preserve only that device's current saved key. | Per-device manager tests verify key retention and independent hostnames. |
 
 ### 5.2 Collection and tag configuration
 
@@ -147,7 +146,7 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 | NFR-01 | Usability | A new user shall be able to start three included preview devices without any configuration. |
 | NFR-02 | Responsiveness | The management UI shall refresh fleet state every two seconds without resetting an open editor. |
 | NFR-03 | Resource safety | Recent telemetry shall be bounded, and every device shall have only one active runtime loop. |
-| NFR-04 | Security | Activation keys shall remain server-side, memory-only, and excluded from SQLite persistence and logs. |
+| NFR-04 | Security | Activation keys shall be persisted per device in SQLite, excluded from API responses and logs, and protected as sensitive database content. |
 | NFR-05 | Transport security | Real cloud traffic shall use the Azure device SDK's MQTT/TLS connection; outbound port 8883 must be permitted. |
 | NFR-06 | Reliability | Configuration writes shall use SQLite transactions and EF Core migrations. |
 | NFR-07 | Maintainability | Protocol formatting, signal generation, persistence, runtime, transport, API, and UI concerns shall be separated. |
@@ -158,10 +157,10 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 ## 7. Security and operational constraints
 
 - The application has no built-in user authentication in this version. Run it on a trusted development workstation or private test network, not on a public interface.
-- Activation keys are intentionally lost when the process exits. Re-enter them after restarting the application.
-- The SQLite database contains device names, cloud device IDs, and the shared hostname and is excluded from source control.
-- Cloud tests require a valid WAGO Cloud subscription, pre-registered devices, correct system time, and outbound MQTT/TLS access.
-- Automatically retrying an invalid credential does not correct it; update the shared subscription configuration.
+- Activation keys persist across application restarts. The SQLite database is credential-bearing and must be protected with filesystem permissions and appropriate backup controls.
+- The SQLite database contains device names, cloud device IDs, per-device hostnames, and activation keys and is excluded from source control.
+- Cloud tests require valid WAGO Cloud device registrations, correct system time, and outbound MQTT/TLS access.
+- Automatically retrying an invalid credential does not correct it; update the affected device's configuration.
 
 ## 8. MVP acceptance checklist
 
@@ -173,8 +172,8 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 - [x] Live current values and bounded recent telemetry.
 - [x] WAGO protocol negotiation, configuration, and telemetry messages.
 - [x] EF Core SQLite persistence with migration and legacy JSON import.
-- [x] Shared subscription configuration UI and API.
-- [x] No persisted activation keys.
+- [x] Per-device hostname, cloud device ID, and activation-key configuration.
+- [x] Per-device activation keys persisted in SQLite without API disclosure.
 - [x] Requirements and architecture documentation.
 - [x] Backend unit/integration tests and Angular production build.
 

@@ -214,6 +214,22 @@ public sealed class DeviceManagerTests
         Assert.AreEqual("shared-cloud-id", unchangedSecond.CloudDeviceId);
     }
 
+    [TestMethod]
+    public async Task Activation_keys_survive_manager_restart()
+    {
+        var store = new InMemoryConfigurationStore();
+        var manager = new DeviceManager(store, new TelemetryTransportFactory());
+        await manager.InitializeAsync(CancellationToken.None);
+        var device = await manager.CreateAsync(
+            Request("Persistent Cloud Device", "persistent-cloud-id", "persistent.azure-devices.net", "persistent-secret"),
+            CancellationToken.None);
+
+        var restarted = new DeviceManager(store, new TelemetryTransportFactory());
+        await restarted.InitializeAsync(CancellationToken.None);
+
+        Assert.IsTrue(restarted.Get(device.Id).HasActivationKey);
+    }
+
     private static UpsertDeviceRequest Request(
         string name,
         string? cloudDeviceId = null,
@@ -250,7 +266,7 @@ public sealed class DeviceManagerTests
 public sealed class SqliteConfigurationStoreTests
 {
     [TestMethod]
-    public async Task Devices_tags_and_hostname_roundtrip_without_persisting_activation_key()
+    public async Task Devices_tags_hostname_and_activation_key_roundtrip_through_sqlite()
     {
         var directory = CreateTempDirectory();
         try
@@ -260,7 +276,7 @@ public sealed class SqliteConfigurationStoreTests
             device.Transport = DeviceTransport.WagoCloud;
             device.CloudDeviceId = "sqlite-device";
             device.Hostname = "device-specific.azure-devices.net";
-            device.ActivationKey = "do-not-persist-this-key";
+            device.ActivationKey = "persist-this-device-key";
 
             await store.SaveDevicesAsync([device], CancellationToken.None);
 
@@ -269,8 +285,7 @@ public sealed class SqliteConfigurationStoreTests
             Assert.HasCount(4, loaded.Tags);
             Assert.AreEqual("sqlite-device", loaded.CloudDeviceId);
             Assert.AreEqual("device-specific.azure-devices.net", loaded.Hostname);
-            Assert.AreEqual(string.Empty, loaded.ActivationKey);
-            await AssertTableDoesNotContainColumn(connectionString, "Devices", "ActivationKey");
+            Assert.AreEqual("persist-this-device-key", loaded.ActivationKey);
             await AssertTableDoesNotExist(connectionString, "Subscriptions");
         }
         finally
@@ -384,22 +399,6 @@ public sealed class SqliteConfigurationStoreTests
         var directory = Path.Combine(Path.GetTempPath(), $"wago-simulator-tests-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         return directory;
-    }
-
-    private static async Task AssertTableDoesNotContainColumn(
-        string connectionString,
-        string table,
-        string column)
-    {
-        await using var connection = new SqliteConnection(connectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = $"PRAGMA table_info({table})";
-        await using var reader = await command.ExecuteReaderAsync();
-        while (await reader.ReadAsync())
-        {
-            Assert.AreNotEqual(column, reader.GetString(1));
-        }
     }
 
     private static async Task AssertTableDoesNotExist(string connectionString, string table)

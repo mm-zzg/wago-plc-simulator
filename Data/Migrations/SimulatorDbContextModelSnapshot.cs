@@ -23,6 +23,11 @@ namespace WagoCloudDeviceSimulator.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ActivationKey")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("CloudDeviceId")
                         .IsRequired()
                         .HasMaxLength(128)

@@ -15,7 +15,7 @@ Two transports implement the same boundary:
 ```mermaid
 flowchart LR
     User[Engineer / Tester] -->|HTTPS| Angular[Angular 22 UI]
-    Angular -->|JSON /api/devices + /api/subscription| API[ASP.NET Core Controllers]
+    Angular -->|JSON /api/devices| API[ASP.NET Core Controllers]
     API --> Manager[DeviceManager]
     Manager --> Runtime[Independent DeviceRuntime per device]
     Runtime --> Signals[SignalGenerator]
@@ -38,7 +38,7 @@ flowchart LR
 | Cloud client | `Microsoft.Azure.Devices.Client` 1.43 | Handles Azure IoT Hub device authentication, MQTT transport, message properties, and C2D receive flow. |
 | Real-time UI | Two-second HTTP polling | Adequate for MVP scale and avoids an additional WebSocket channel. |
 | Persistence | EF Core 10 + SQLite | Relational device/tag storage, transactional writes, migrations, and a small single-file database. |
-| Secret storage | Process memory only | Prevents accidental activation-key disclosure through files or API reads. |
+| Secret storage | Per-device values in SQLite | Restores cloud credentials after restart while keeping them out of API responses. |
 | Runtime model | One asynchronous loop per device | Natural lifecycle isolation and independent retry/cancellation. |
 | Testing | MSTest | Signal, protocol, validation, persistence, and multi-device integration coverage. |
 
@@ -55,11 +55,9 @@ WagoCloudDeviceSimulator/
 │   │   └── main.ts                     # Standalone Angular bootstrap
 │   └── proxy.conf.js                   # Development /api proxy
 ├── Contracts/
-│   ├── DeviceDtos.cs                   # Public API models; no secret field in DeviceDto
-│   └── SubscriptionDtos.cs             # Shared hostname and credential-presence contracts
+│   └── DeviceDtos.cs                   # Public API models; no secret field in DeviceDto
 ├── Controllers/
-│   ├── DevicesController.cs            # Device and telemetry endpoints
-│   └── SubscriptionController.cs       # Shared subscription endpoints
+│   └── DevicesController.cs            # Device and telemetry endpoints
 ├── Data/
 │   ├── SimulatorDbContext.cs           # EF Core entity and owned-tag mapping
 │   ├── SqliteConfigurationStore.cs     # Transactional persistence and legacy import
@@ -93,23 +91,19 @@ A device contains:
 
 - Local `Id` and unique display `Name`.
 - `Transport`: `preview` or `wagoCloud`.
-- A unique `CloudDeviceId` for WAGO Cloud devices.
-- Runtime-resolved shared `Hostname` and memory-only `ActivationKey`; neither is stored in the `Devices` table.
+- A persisted `Hostname` and `CloudDeviceId` for WAGO Cloud devices.
+- A per-device `ActivationKey`, persisted in SQLite and excluded from API responses.
 - `TelemetryIntervalMs`, `CollectionId`, and `CollectionName`.
 - Simulated `OrderNumber` and `FirmwareVersion`.
 - A list of 1–50 `TagDefinition` objects.
 
-`DeviceManager` applies the shared subscription values to each runtime definition. API reads expose only `HasActivationKey`; the key is never serialized.
+Each runtime owns its own cloud credentials. Editing a device stops and replaces only that runtime. A blank activation key in an update preserves the current device's saved key; other devices are unaffected. API reads expose only `HasActivationKey`.
 
-### 4.2 SubscriptionSettings
-
-A singleton row with ID 1 stores the shared IoT Hub hostname in the `Subscriptions` table. The shared activation key is held by `DeviceManager` only in process memory. Updating the hostname or key stops all cloud runtimes before applying the new values. A blank key in an update preserves the existing in-memory key.
-
-### 4.3 TagDefinition
+### 4.2 TagDefinition
 
 Each tag declares its name, engineering unit, WAGO value type, signal kind, numeric range, period, constant numeric value, and constant text value. Server-side validation restricts incompatible combinations, such as non-constant strings and non-toggle/non-constant Booleans.
 
-### 4.4 TelemetrySample
+### 4.3 TelemetrySample
 
 A sample consists of a UTC `DateTimeOffset` and a name-to-value dictionary. Values retain their JSON types: REAL is a number, DWORD is an integer, BOOL is a Boolean, and STRING is text.
 
@@ -218,14 +212,7 @@ Base route: `/api/devices`
 | POST | `/stop-all` | Stop every device. |
 | GET | `/{id}/telemetry?take=25` | Read recent successful samples, newest first. |
 
-Shared subscription route: `/api/subscription`
-
-| Method | Route | Purpose |
-|---|---|---|
-| GET | `/api/subscription` | Read the shared hostname and credential-presence flag. |
-| PUT | `/api/subscription` | Update shared settings and stop all cloud devices. |
-
-Device upsert contracts contain only the per-device cloud ID. Subscription and device responses never contain `ActivationKey`.
+Device upsert contracts contain the per-device hostname, cloud device ID, and activation key. Device responses never contain `ActivationKey`; they expose only `HasActivationKey`.
 
 Enums use camel-case strings in JSON. Validation failures return HTTP 400; unknown IDs return HTTP 404.
 
@@ -248,21 +235,21 @@ The production build is copied into ASP.NET Core's publish output by the templat
 
 The schema contains:
 
-- `Devices` for device configuration and per-device cloud IDs.
+- `Devices` for device configuration, per-device hostnames, and cloud device IDs.
 - `Tags` as an owned collection with a device foreign key and cascade delete.
-- `Subscriptions` for the singleton shared hostname.
 
-Device saves are serialized through a semaphore and executed in a transaction: existing device rows are deleted with owned-tag cascade, current definitions and tags are inserted, and the transaction is committed. The shared hostname is updated independently in its own row. `DeviceDefinition.Hostname` and `ActivationKey` are explicitly ignored by EF mapping.
+Device saves are serialized through a semaphore and executed in a transaction: existing device rows are deleted with owned-tag cascade, current definitions and tags are inserted, and the transaction is committed. `Hostname`, `CloudDeviceId`, and `ActivationKey` are persisted per device.
 
-When the database has no devices and legacy `App_Data/devices.json` exists, the store imports that file once and leaves it unchanged. A legacy hostname can initialize the shared subscription row.
+The `PerDeviceCloudCredentials` migration adds `Devices.Hostname`, copies the former shared hostname onto existing device rows, and drops the obsolete `Subscriptions` table. `PersistDeviceActivationKeys` adds `Devices.ActivationKey`; existing rows receive an empty key until configured. When the database has no devices and legacy `App_Data/devices.json` exists, the store imports that file once and leaves it unchanged, including each legacy hostname.
 
-The `App_Data` directory is excluded from source control. Message counters, latest values, status, history, and activation keys are intentionally not persisted. Devices reload in the stopped state.
+The `App_Data` directory is excluded from source control. Message counters, latest values, status, and history are intentionally not persisted. Activation keys and device definitions are restored, and devices reload in the stopped state.
 
 ## 10. Security architecture
 
-- The shared activation key is submitted through the subscription API and held only in `DeviceManager` process memory.
-- API responses expose only credential presence, never the key.
-- EF Core explicitly ignores the runtime key and per-device hostname, and schema/round-trip tests verify secret exclusion.
+- Each activation key is submitted through its device's upsert API, stored in its `Devices` row, and loaded into that device's runtime at startup.
+- API responses expose only per-device credential presence, never a key.
+- SQLite round-trip and manager-restart tests verify persistence; DTOs and API smoke tests verify that keys are not exposed.
+- `App_Data/simulator.db` contains credentials and must receive appropriate filesystem protection and backup handling.
 - Real cloud communication uses the Azure IoT Hub device SDK with MQTT/TLS.
 - The current application does not authenticate UI/API users. Deployment must therefore be limited to a trusted local or private test environment until an authentication layer is added.
 - Error messages are shown to the operator but must not be used as a secret-logging channel; credentials must not be inserted into custom error text.
@@ -298,7 +285,7 @@ Current monitoring is UI-oriented. Production-like deployment would additionally
 - `npm run build` from `ClientApp`
 - `dotnet publish WagoCloudDeviceSimulator.csproj --configuration Release`
 
-The test suite covers signal behavior, protocol schemas, DWORD typing, domain validation, multi-device publishing, shared-subscription application, SQLite round-trips, legacy JSON import, and secret exclusion from persistence. A live WAGO Cloud contract test requires valid credentials and is intentionally not part of the credential-free test suite.
+The test suite covers signal behavior, protocol schemas, DWORD typing, domain validation, multi-device publishing, per-device key retention, SQLite key round-trips, manager restart recovery, legacy JSON import, and migration of shared hostnames to devices. A live WAGO Cloud contract test requires valid credentials and is intentionally not part of the credential-free test suite.
 
 ### Deployment topology
 

@@ -88,9 +88,6 @@ public sealed class DeviceManager
 
     public async Task<IReadOnlyList<DeviceDto>> StartAllAsync(CancellationToken cancellationToken)
     {
-        foreach (var runtime in _devices.Values)
-            DeviceValidator.Validate(runtime.Definition, requireActivationKey: true);
-
         await Task.WhenAll(_devices.Values.Select(runtime => runtime.StartAsync(cancellationToken)));
         return GetAll();
     }
@@ -119,7 +116,6 @@ public sealed class DeviceManager
 
         foreach (var definition in definitions)
         {
-            definition.ActivationKey = string.Empty;
             DeviceValidator.Validate(definition);
             _devices[definition.Id] = new DeviceRuntime(definition, _transportFactory);
         }

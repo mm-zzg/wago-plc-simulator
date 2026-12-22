@@ -10,8 +10,8 @@ A multi-device telemetry simulator built from the **Angular and ASP.NET Core** t
 - Sine, random-walk, counter, constant, and toggle signals.
 - Current values, connection status, error/retry state, and recent telemetry.
 - WAGO `DeviceHello`, `DeviceInfo`, `DeviceState`, `TagConfiguration`, and `TagValues` messages.
-- EF Core SQLite persistence for devices, tags, and the shared subscription hostname.
-- One shared WAGO Cloud subscription configuration with per-device cloud IDs.
+- EF Core SQLite persistence for devices, tags, and per-device IoT Hub hostnames.
+- Per-device cloud device IDs and SQLite-persisted activation keys in the device editor.
 - Automated backend tests and an Angular production UI.
 
 ## Documentation
@@ -56,18 +56,44 @@ Pop-Location
 
 After Angular reports `https://localhost:44426`, stop that test process with `Ctrl+C` and run `dotnet run` again from the repository root. Also check that no other process is using port `44426` and that the terminal or IDE inherits Node.js on its `PATH`.
 
+## Run with Docker Compose
+
+Docker Engine with the Compose plugin is required. From the repository root:
+
+```powershell
+docker compose up --build -d
+```
+
+Open `http://localhost:8080`. To use another host port, set `SIMULATOR_HTTP_PORT` before starting Compose:
+
+```powershell
+$env:SIMULATOR_HTTP_PORT = "9090"
+docker compose up --build -d
+```
+
+The `simulator-data` named volume mounts `/app/App_Data`, preserving the SQLite database, device definitions, and activation keys when the container is recreated. `docker compose down` preserves this volume; `docker compose down -v` permanently deletes the stored configuration and credentials.
+
+Useful commands:
+
+```powershell
+docker compose logs -f simulator
+docker compose down
+```
+
+The container serves HTTP on port 8080. Use a TLS-enabled reverse proxy when exposing it beyond a trusted local environment.
+
 ## Configuration storage
 
-Configuration is stored in `App_Data/simulator.db` using EF Core migrations. The database contains `Devices`, `Tags`, and `Subscriptions` tables and is created automatically at startup. If the database is empty and a legacy `App_Data/devices.json` file exists, its devices are imported once; the JSON file is left unchanged.
+Configuration is stored in `App_Data/simulator.db` using EF Core migrations. The database contains `Devices` and `Tags` tables and is created automatically at startup. Each device row includes its IoT Hub hostname and cloud device ID. If the database is empty and a legacy `App_Data/devices.json` file exists, its devices are imported once; the JSON file is left unchanged.
 
-The `Subscriptions` table stores one shared IoT Hub hostname. Activation keys are held only in server memory, are never returned by the API, and must be re-entered after restarting the application.
+The `PerDeviceCloudCredentials` migration copies the previous shared hostname onto existing device rows before removing the obsolete `Subscriptions` table. The `PersistDeviceActivationKeys` migration adds `Devices.ActivationKey`. Each device's activation key is stored in SQLite and restored after restart, but is never returned by the API. Protect `App_Data/simulator.db` as a credential-bearing file.
 
 ## Connect a real WAGO Cloud device
 
-1. In WAGO Cloud Device Management, register the simulated devices and copy the shared IoT Hub hostname, each device ID, and the shared activation key.
-2. Open **Subscription** in the fleet toolbar and enter the hostname and activation key.
-3. Add or edit a simulator device, select **WAGO Cloud** transport, and enter only its unique cloud device ID.
-4. Configure the collection, tags, and interval. Saving subscription settings stops all cloud devices.
+1. In WAGO Cloud Device Management, register each simulated device and copy its IoT Hub hostname, cloud device ID, and activation key.
+2. Add or edit a simulator device and select **WAGO Cloud** transport.
+3. Enter that device's hostname, cloud device ID, and activation key in **Device configuration**. When editing, a blank key preserves the device's current saved key.
+4. Configure the collection, tags, and interval. Saving stops and replaces only the edited device's runtime.
 5. Permit outbound MQTT/TLS traffic on port 8883 and ensure the host clock is synchronized.
 6. Start the device. Its status changes from `connecting` to `running` after protocol negotiation and configuration.
 
@@ -84,8 +110,6 @@ POST   /api/devices/{id}/stop
 POST   /api/devices/start-all
 POST   /api/devices/stop-all
 GET    /api/devices/{id}/telemetry?take=25
-GET    /api/subscription
-PUT    /api/subscription
 ```
 
 Validation errors return HTTP 400 as `ProblemDetails`; unknown device IDs return HTTP 404.
