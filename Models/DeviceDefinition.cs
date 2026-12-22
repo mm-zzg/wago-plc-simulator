@@ -12,6 +12,11 @@ public sealed class DeviceDefinition
 
     [JsonIgnore]
     public string ActivationKey { get; set; } = string.Empty;
+    public int MqttPort { get; set; } = 1883;
+    public string MqttUsername { get; set; } = string.Empty;
+    [JsonIgnore]
+    public string MqttPassword { get; set; } = string.Empty;
+    public bool MqttUseTls { get; set; }
 
     public int TelemetryIntervalMs { get; set; } = 5000;
     public int CollectionId { get; set; }
@@ -28,6 +33,10 @@ public sealed class DeviceDefinition
         Hostname = Hostname,
         CloudDeviceId = CloudDeviceId,
         ActivationKey = ActivationKey,
+        MqttPort = MqttPort,
+        MqttUsername = MqttUsername,
+        MqttPassword = MqttPassword,
+        MqttUseTls = MqttUseTls,
         TelemetryIntervalMs = TelemetryIntervalMs,
         CollectionId = CollectionId,
         CollectionName = CollectionName,

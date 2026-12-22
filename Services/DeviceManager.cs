@@ -51,6 +51,10 @@ public sealed class DeviceManager
         var definition = Map(request, id);
         if (definition.Transport == DeviceTransport.WagoCloud && string.IsNullOrWhiteSpace(definition.ActivationKey))
             definition.ActivationKey = current.Definition.ActivationKey;
+        if (definition.Transport == DeviceTransport.WagoPlc &&
+            !string.IsNullOrWhiteSpace(definition.MqttUsername) &&
+            string.IsNullOrEmpty(definition.MqttPassword))
+            definition.MqttPassword = current.Definition.MqttPassword;
         DeviceValidator.Validate(definition, requireActivationKey: true);
         ValidateUnique(definition);
 
@@ -148,6 +152,13 @@ public sealed class DeviceManager
                 string.Equals(device.Hostname, candidate.Hostname, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(device.CloudDeviceId, candidate.CloudDeviceId, StringComparison.OrdinalIgnoreCase)))
             throw new ValidationException($"Cloud device ID '{candidate.CloudDeviceId}' is already assigned on hostname '{candidate.Hostname}'.");
+
+        if (candidate.Transport == DeviceTransport.WagoPlc && others.Any(device =>
+                device.Transport == DeviceTransport.WagoPlc &&
+                device.MqttPort == candidate.MqttPort &&
+                string.Equals(device.Hostname, candidate.Hostname, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(device.CloudDeviceId, candidate.CloudDeviceId, StringComparison.OrdinalIgnoreCase)))
+            throw new ValidationException($"MQTT client ID '{candidate.CloudDeviceId}' is already assigned on broker '{candidate.Hostname}:{candidate.MqttPort}'.");
     }
 
     private Task SaveAsync(CancellationToken cancellationToken) =>
@@ -165,6 +176,13 @@ public sealed class DeviceManager
         ActivationKey = request.Transport == DeviceTransport.WagoCloud
             ? request.ActivationKey.Trim()
             : string.Empty,
+        MqttPort = request.MqttPort,
+        MqttUsername = request.MqttUsername.Trim(),
+        MqttPassword = request.Transport == DeviceTransport.WagoPlc &&
+                       !string.IsNullOrWhiteSpace(request.MqttUsername)
+            ? request.MqttPassword
+            : string.Empty,
+        MqttUseTls = request.MqttUseTls,
         TelemetryIntervalMs = request.TelemetryIntervalMs,
         CollectionId = request.CollectionId,
         CollectionName = request.CollectionName.Trim(),

@@ -6,7 +6,7 @@
 
 ## 1. Purpose
 
-The application is a development and integration-testing tool that simulates multiple independent WAGO controllers. It allows an engineer to define devices, collections, and tags; generate deterministic or varying telemetry; inspect the data locally; and publish the data to WAGO Cloud using the WAGO Messaging Protocol over Azure IoT Hub MQTT/TLS.
+The application is a development and integration-testing tool that simulates multiple independent WAGO controllers. It allows an engineer to define devices, collections, and tags; generate deterministic or varying telemetry; inspect the data locally; and publish the data either to WAGO Cloud through Azure IoT Hub or to an on-premise MQTT broker using the **WAGO Protocol**. Both network transports share the same JSON message bodies.
 
 The simulator is intended for non-production testing. It is not a PLC runtime, a safety controller, or a replacement for hardware-in-the-loop validation.
 
@@ -15,9 +15,10 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 - Run many simulated devices in one application without coupling their lifecycles.
 - Provide an immediately usable local mode that requires no cloud account.
 - Support WAGO Cloud device registration credentials supplied through the UI.
+- Support on-premise WAGO PLC broker host, port, client ID, optional username/password, and TLS settings per device.
 - Declare a collection and its tags before sending periodic tag values.
 - Make device state, failures, current values, and recent telemetry visible.
-- Persist cloud activation keys per device while excluding them from API responses and logs.
+- Persist cloud activation keys and MQTT passwords per device while excluding them from API responses and logs.
 - Preserve device definitions across application restarts.
 
 ## 3. Users and primary workflows
@@ -48,15 +49,16 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 
 - Local preview transport.
 - WAGO Cloud transport using device symmetric-key authentication.
-- Uncompressed WAGO protocol negotiation for versions 1.0, 1.2, 1.4.0, and 1.5.0.
+- WAGO PLC transport to an on-premise MQTT broker using MQTT 3.1.1, optional username/password authentication, configurable port, and optional TLS.
+- Uncompressed WAGO Protocol negotiation for versions 1.0, 1.2, 1.4.0, and 1.5.0, with shared JSON bodies for both network transports.
 - `DeviceHello`, `DeviceInfo`, `DeviceState`, `TagConfiguration`, and `TagValues` messages.
 - One collection per simulated device with 1–50 tags.
 - REAL, DWORD, BOOL, and STRING tags.
 - Sine, random-walk, counter, constant, and toggle signal generators.
 - Individual and fleet-wide start/stop operations.
 - In-memory recent telemetry, capped at 100 samples per device.
-- EF Core SQLite persistence of devices, tags, and per-device IoT Hub hostnames.
-- Per-device cloud connection fields in the device editor; activation keys persist in SQLite.
+- EF Core SQLite persistence of devices, tags, per-device IoT Hub hostnames, and MQTT broker settings.
+- Per-device cloud and MQTT connection fields in the device editor; activation keys and MQTT passwords persist in SQLite.
 - One-time import of legacy `App_Data/devices.json` definitions into an empty database.
 
 ### 4.2 Explicit non-goals for this version
@@ -66,7 +68,7 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 - Cloud-driven sampling/publishing changes. Collections declare `SamplingControl = iec_only`.
 - Offline telemetry buffering or backfill after a network interruption.
 - Multiple collections per device.
-- GZIP-compressed protocol variants, Sparkplug, x.509 authentication, or Azure DPS.
+- GZIP-compressed protocol variants, Sparkplug, x.509 authentication, Azure DPS, custom MQTT CA files, or MQTT WebSocket connections.
 - Multi-user authentication, authorization, and multi-tenancy.
 - Long-term telemetry storage or production-grade fleet management.
 
@@ -78,13 +80,15 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 |---|---|---|
 | FR-01 | The system shall create, read, update, and delete simulated devices. | REST endpoints and device editor are available. |
 | FR-02 | Each device shall have a locally unique name and a stable local GUID. | Duplicate names are rejected; IDs survive restart. |
-| FR-03 | A device shall use either `preview` or `wagoCloud` transport. | Editor exposes both options. |
+| FR-03 | A device shall use `preview`, `wagoCloud`, or `wagoPlc` transport. | Editor exposes all three options. |
 | FR-04 | Each WAGO Cloud device shall store its IoT Hub hostname and cloud device ID and accept its activation key in the device editor. | Per-device connection fields are available; hostname and ID persist in SQLite. |
 | FR-05 | Duplicate hostname and cloud-device-ID combinations shall be rejected. | The same cloud device ID may be used on different IoT Hub hostnames, but not twice on one hostname. |
 | FR-06 | Updating a device shall stop its current runtime before replacing its definition. | Updated devices return in the stopped state. |
 | FR-07 | Non-secret definitions shall survive an application restart. | EF Core persists devices, hostnames, and owned tags in `App_Data/simulator.db`. |
 | FR-08 | Each WAGO Cloud device shall have an independent activation key persisted in SQLite. | API responses expose only each device's `hasActivationKey` flag; restart tests verify key recovery. |
 | FR-09 | A blank activation key during device update shall preserve only that device's current saved key. | Per-device manager tests verify key retention and independent hostnames. |
+| FR-09A | Each WAGO PLC device shall configure broker hostname/IP, port, topic-safe client ID, optional username/password, and TLS. | Editor and validation enforce the settings; duplicate broker/port/client-ID combinations are rejected. |
+| FR-09B | MQTT passwords shall persist in SQLite without API disclosure; blank edits preserve the password and clearing the username selects anonymous access. | Manager and SQLite round-trip tests verify the behavior. |
 
 ### 5.2 Collection and tag configuration
 
@@ -127,7 +131,17 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 | FR-45 | Each telemetry message shall contain an ISO 8601 timestamp and a tag-value dictionary. | Protocol unit test verifies the envelope. |
 | FR-46 | No activation key shall be accepted from a remote cloud message or exposed to the browser after submission. | API DTO contains only `hasActivationKey`. |
 
-### 5.5 Monitoring and API
+### 5.5 WAGO PLC / on-premise MQTT behavior
+
+| ID | Requirement | Acceptance evidence |
+|---|---|---|
+| FR-47 | The transport shall connect to the configured broker using MQTT 3.1.1, clean session, optional credentials, and optional system-trusted TLS. | MQTTnet connection options implement these settings. |
+| FR-48 | The transport shall publish `DeviceHello` to `{CID}/DeviceHello`, subscribe to `{CID}/CloudHello`, and wait up to 20 seconds for version negotiation. | A local broker integration check completed negotiation with version 1.2. |
+| FR-49 | Direct MQTT topics shall identify message types without Azure application properties. | Version 1.0 uses `{CID}/{MessageType}`; later versions use `{major.minor}/{CID}/{MessageType}`. Topic tests cover all offered versions. |
+| FR-49A | The transport shall reuse the WAGO Cloud JSON bodies and send device information, state, and tag configuration before periodic tag values. | Broker capture verified all message types and `WagoProtocol = 1.2`. |
+| FR-49B | Direct MQTT publish and subscribe operations shall use QoS 1. | MQTT transport and subscription builders specify at-least-once delivery. |
+
+### 5.6 Monitoring and API
 
 | ID | Requirement | Acceptance evidence |
 |---|---|---|
@@ -146,8 +160,8 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 | NFR-01 | Usability | A new user shall be able to start three included preview devices without any configuration. |
 | NFR-02 | Responsiveness | The management UI shall refresh fleet state every two seconds without resetting an open editor. |
 | NFR-03 | Resource safety | Recent telemetry shall be bounded, and every device shall have only one active runtime loop. |
-| NFR-04 | Security | Activation keys shall be persisted per device in SQLite, excluded from API responses and logs, and protected as sensitive database content. |
-| NFR-05 | Transport security | Real cloud traffic shall use the Azure device SDK's MQTT/TLS connection; outbound port 8883 must be permitted. |
+| NFR-04 | Security | Activation keys and MQTT passwords shall be persisted per device in SQLite, excluded from API responses and logs, and protected as sensitive database content. |
+| NFR-05 | Transport security | WAGO Cloud traffic shall use Azure MQTT/TLS on outbound port 8883. WAGO PLC traffic shall support configurable TCP or system-trusted TLS broker ports. |
 | NFR-06 | Reliability | Configuration writes shall use SQLite transactions and EF Core migrations. |
 | NFR-07 | Maintainability | Protocol formatting, signal generation, persistence, runtime, transport, API, and UI concerns shall be separated. |
 | NFR-08 | Testability | Signal generation, protocol envelopes, validation, persistence, and multi-device execution shall have automated tests. |
@@ -157,9 +171,10 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 ## 7. Security and operational constraints
 
 - The application has no built-in user authentication in this version. Run it on a trusted development workstation or private test network, not on a public interface.
-- Activation keys persist across application restarts. The SQLite database is credential-bearing and must be protected with filesystem permissions and appropriate backup controls.
-- The SQLite database contains device names, cloud device IDs, per-device hostnames, and activation keys and is excluded from source control.
-- Cloud tests require valid WAGO Cloud device registrations, correct system time, and outbound MQTT/TLS access.
+- Activation keys and MQTT passwords persist across application restarts. The SQLite database is credential-bearing and must be protected with filesystem permissions and appropriate backup controls.
+- The SQLite database contains device names, cloud device IDs/MQTT client IDs, per-device hostnames, usernames, and credentials and is excluded from source control.
+- Cloud tests require valid WAGO Cloud device registrations, correct system time, and outbound MQTT/TLS access. WAGO PLC tests require a reachable on-premise broker and a WAGO Protocol-compatible cloud application.
+- MQTT TLS uses the host system trust store; a custom CA-file workflow is not included in this version.
 - Automatically retrying an invalid credential does not correct it; update the affected device's configuration.
 
 ## 8. MVP acceptance checklist
@@ -174,6 +189,8 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 - [x] EF Core SQLite persistence with migration and legacy JSON import.
 - [x] Per-device hostname, cloud device ID, and activation-key configuration.
 - [x] Per-device activation keys persisted in SQLite without API disclosure.
+- [x] WAGO PLC on-premise MQTT transport with shared WAGO Protocol bodies and versioned topics.
+- [x] Per-device MQTT settings and passwords persisted in SQLite without API disclosure.
 - [x] Requirements and architecture documentation.
 - [x] Backend unit/integration tests and Angular production build.
 
@@ -183,4 +200,4 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 2. Support multiple collections and cloud-driven interval commands.
 3. Add scenario playback, CSV import/export, and deterministic random seeds.
 4. Add authenticated users and role-based access before shared deployment.
-5. Add a live WAGO Cloud contract test environment and publish compatibility results per cloud release.
+5. Add live WAGO Cloud and WAGO SCADA contract-test environments and publish compatibility results per release.

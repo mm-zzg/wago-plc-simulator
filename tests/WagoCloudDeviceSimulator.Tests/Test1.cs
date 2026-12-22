@@ -139,6 +139,36 @@ public sealed class WagoProtocolMessagesTests
 }
 
 [TestClass]
+public sealed class WagoProtocolTopicsTests
+{
+    [TestMethod]
+    public void Handshake_topics_use_unversioned_client_id()
+    {
+        Assert.AreEqual("plc-01/DeviceHello", WagoProtocolTopics.Handshake("plc-01", "DeviceHello"));
+        Assert.AreEqual("plc-01/CloudHello", WagoProtocolTopics.Handshake("plc-01", "CloudHello"));
+    }
+
+    [TestMethod]
+    [DataRow("1.0", "plc-01/TagValues")]
+    [DataRow("1.2", "1.2/plc-01/TagValues")]
+    [DataRow("1.4.0", "1.4/plc-01/TagValues")]
+    [DataRow("1.5.0", "1.5/plc-01/TagValues")]
+    public void Data_topics_use_the_negotiated_protocol_version(string version, string expected)
+    {
+        Assert.AreEqual(expected, WagoProtocolTopics.Data("plc-01", version, "TagValues"));
+    }
+
+    [TestMethod]
+    public void Factory_selects_direct_mqtt_for_wago_plc()
+    {
+        var device = DeviceDefinition.CreatePreview("PLC");
+        device.Transport = DeviceTransport.WagoPlc;
+
+        Assert.IsInstanceOfType<WagoPlcTelemetryTransport>(new TelemetryTransportFactory().Create(device));
+    }
+}
+
+[TestClass]
 public sealed class DeviceValidatorTests
 {
     [TestMethod]
@@ -150,6 +180,22 @@ public sealed class DeviceValidatorTests
 
         Assert.ThrowsExactly<ValidationException>(() =>
             DeviceValidator.Validate(device, requireActivationKey: true));
+    }
+
+    [TestMethod]
+    public void Wago_plc_requires_a_topic_safe_client_id_and_valid_port()
+    {
+        var device = DeviceDefinition.CreatePreview("PLC device");
+        device.Transport = DeviceTransport.WagoPlc;
+        device.Hostname = "mqtt.local";
+        device.CloudDeviceId = "plc/invalid";
+        device.MqttPort = 0;
+
+        Assert.ThrowsExactly<ValidationException>(() => DeviceValidator.Validate(device));
+
+        device.CloudDeviceId = "plc-01";
+        device.MqttPort = 1883;
+        DeviceValidator.Validate(device);
     }
 
     [TestMethod]
@@ -230,6 +276,39 @@ public sealed class DeviceManagerTests
         Assert.IsTrue(restarted.Get(device.Id).HasActivationKey);
     }
 
+    [TestMethod]
+    public async Task Mqtt_settings_and_password_survive_blank_edits_and_anonymous_clears_credentials()
+    {
+        var manager = new DeviceManager(new InMemoryConfigurationStore(), new TelemetryTransportFactory());
+        await manager.InitializeAsync(CancellationToken.None);
+        var request = new UpsertDeviceRequest
+        {
+            Name = "On-prem PLC",
+            Transport = DeviceTransport.WagoPlc,
+            Hostname = "mqtt.local",
+            CloudDeviceId = "simulated-plc-01",
+            MqttPort = 1884,
+            MqttUsername = "simulator",
+            MqttPassword = "mqtt-secret",
+            MqttUseTls = true,
+            TelemetryIntervalMs = 500,
+            Tags = TagDefinition.CreateDefaults()
+        };
+        var device = await manager.CreateAsync(request, CancellationToken.None);
+
+        request.MqttPassword = string.Empty;
+        var updated = await manager.UpdateAsync(device.Id, request, CancellationToken.None);
+
+        Assert.AreEqual(1884, updated.MqttPort);
+        Assert.IsTrue(updated.MqttUseTls);
+        Assert.IsTrue(updated.HasMqttPassword);
+        Assert.IsFalse(JsonSerializer.Serialize(updated).Contains("mqtt-secret", StringComparison.Ordinal));
+
+        request.MqttUsername = string.Empty;
+        var anonymous = await manager.UpdateAsync(device.Id, request, CancellationToken.None);
+        Assert.IsFalse(anonymous.HasMqttPassword);
+    }
+
     private static UpsertDeviceRequest Request(
         string name,
         string? cloudDeviceId = null,
@@ -287,6 +366,37 @@ public sealed class SqliteConfigurationStoreTests
             Assert.AreEqual("device-specific.azure-devices.net", loaded.Hostname);
             Assert.AreEqual("persist-this-device-key", loaded.ActivationKey);
             await AssertTableDoesNotExist(connectionString, "Subscriptions");
+        }
+        finally
+        {
+            Cleanup(directory);
+        }
+    }
+
+    [TestMethod]
+    public async Task Wago_plc_mqtt_settings_and_password_roundtrip_through_sqlite()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var store = CreateStore(directory, out _);
+            var device = DeviceDefinition.CreatePreview("SQLite PLC");
+            device.Transport = DeviceTransport.WagoPlc;
+            device.Hostname = "mqtt.local";
+            device.CloudDeviceId = "sqlite-plc-01";
+            device.MqttPort = 8883;
+            device.MqttUsername = "plc-user";
+            device.MqttPassword = "persist-this-mqtt-password";
+            device.MqttUseTls = true;
+
+            await store.SaveDevicesAsync([device], CancellationToken.None);
+
+            var loaded = (await store.LoadDevicesAsync(CancellationToken.None)).Single();
+            Assert.AreEqual(DeviceTransport.WagoPlc, loaded.Transport);
+            Assert.AreEqual(8883, loaded.MqttPort);
+            Assert.AreEqual("plc-user", loaded.MqttUsername);
+            Assert.AreEqual("persist-this-mqtt-password", loaded.MqttPassword);
+            Assert.IsTrue(loaded.MqttUseTls);
         }
         finally
         {
@@ -374,6 +484,8 @@ public sealed class SqliteConfigurationStoreTests
 
             Assert.AreEqual(deviceId, loaded.Id);
             Assert.AreEqual("shared-before-upgrade.azure-devices.net", loaded.Hostname);
+            Assert.AreEqual(1883, loaded.MqttPort);
+            Assert.AreEqual(string.Empty, loaded.MqttPassword);
             await AssertTableDoesNotExist(connectionString, "Subscriptions");
         }
         finally

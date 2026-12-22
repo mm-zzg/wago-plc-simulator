@@ -7,10 +7,11 @@
 
 The solution is a single-host web application created from the **Angular and ASP.NET Core** project template. Angular provides the device-management and live-monitoring UI. ASP.NET Core owns device definitions, simulation runtimes, protocol serialization, persistence, and cloud connections.
 
-Two transports implement the same boundary:
+Three transports implement the same boundary:
 
 - **Preview transport:** accepts generated samples without external network traffic. The runtime records them for browser monitoring.
-- **WAGO Cloud transport:** negotiates the WAGO protocol and publishes messages through an Azure IoT Hub device client.
+- **WAGO Cloud transport:** negotiates the WAGO Protocol and publishes shared JSON bodies through an Azure IoT Hub device client, using `MessageType` application properties.
+- **WAGO PLC transport (`wagoPlc`):** negotiates the same protocol with an on-premise MQTT broker through MQTTnet. It uses direct MQTT topics for the message type and reuses the same JSON body builders.
 
 ```mermaid
 flowchart LR
@@ -21,12 +22,17 @@ flowchart LR
     Runtime --> Signals[SignalGenerator]
     Runtime --> Preview[PreviewTelemetryTransport]
     Runtime --> Wago[WagoCloudTelemetryTransport]
+    Runtime --> Plc[WagoPlcTelemetryTransport]
     Manager --> Store[SqliteConfigurationStore]
     Store --> EF[SimulatorDbContext]
     EF --> Database[(App_Data/simulator.db)]
     Wago --> Protocol[WagoProtocolMessages]
+    Plc --> Protocol
+    Plc --> Topics[WagoProtocolTopics]
     Protocol --> IoT[Azure IoT Hub MQTT/TLS]
     IoT --> Cloud[WAGO Cloud]
+    Topics --> Broker[On-premise MQTT Broker]
+    Broker --> Scada[WAGO SCADA / Cloud Application]
 ```
 
 ## 2. Technology decisions
@@ -36,6 +42,7 @@ flowchart LR
 | Backend | ASP.NET Core 10 | Current .NET LTS baseline, dependency injection, hosted services, cancellation, and JSON APIs. |
 | Frontend | Angular 22 standalone application | Matches the requested template and provides typed forms, HTTP services, and reactive polling. |
 | Cloud client | `Microsoft.Azure.Devices.Client` 1.43 | Handles Azure IoT Hub device authentication, MQTT transport, message properties, and C2D receive flow. |
+| On-premise MQTT client | `MQTTnet` 5.2 | Provides MQTT 3.1.1 connections, authentication, optional TLS, subscriptions, and QoS 1 publication. |
 | Real-time UI | Two-second HTTP polling | Adequate for MVP scale and avoids an additional WebSocket channel. |
 | Persistence | EF Core 10 + SQLite | Relational device/tag storage, transactional writes, migrations, and a small single-file database. |
 | Secret storage | Per-device values in SQLite | Restores cloud credentials after restart while keeping them out of API responses. |
@@ -76,8 +83,10 @@ WagoCloudDeviceSimulator/
 ├── Transports/
 │   ├── ITelemetryTransport.cs          # Transport extension point
 │   ├── PreviewTelemetryTransport.cs
-│   ├── WagoCloudTelemetryTransport.cs  # MQTT connection and handshake
-│   └── WagoProtocolMessages.cs         # WAGO JSON envelopes
+│   ├── WagoCloudTelemetryTransport.cs  # Azure IoT Hub connection and handshake
+│   ├── WagoPlcTelemetryTransport.cs    # On-premise MQTT connection and handshake
+│   ├── WagoProtocolTopics.cs           # Direct MQTT version/topic mapping
+│   └── WagoProtocolMessages.cs         # Shared WAGO JSON envelopes
 ├── tests/WagoCloudDeviceSimulator.Tests/
 ├── docs/
 └── Program.cs                          # Composition root and HTTP pipeline
@@ -90,14 +99,15 @@ WagoCloudDeviceSimulator/
 A device contains:
 
 - Local `Id` and unique display `Name`.
-- `Transport`: `preview` or `wagoCloud`.
-- A persisted `Hostname` and `CloudDeviceId` for WAGO Cloud devices.
+- `Transport`: `preview`, `wagoCloud`, or `wagoPlc`.
+- A persisted `Hostname` and `CloudDeviceId`, representing the IoT Hub hostname/cloud device ID for WAGO Cloud or broker hostname/MQTT client ID for WAGO PLC.
 - A per-device `ActivationKey`, persisted in SQLite and excluded from API responses.
+- `MqttPort`, `MqttUsername`, `MqttPassword`, and `MqttUseTls` for direct MQTT. The password is persisted and excluded from API responses.
 - `TelemetryIntervalMs`, `CollectionId`, and `CollectionName`.
 - Simulated `OrderNumber` and `FirmwareVersion`.
 - A list of 1–50 `TagDefinition` objects.
 
-Each runtime owns its own cloud credentials. Editing a device stops and replaces only that runtime. A blank activation key in an update preserves the current device's saved key; other devices are unaffected. API reads expose only `HasActivationKey`.
+Each runtime owns its own cloud or MQTT credentials. Editing a device stops and replaces only that runtime. A blank activation key or MQTT password in an update preserves the current device's saved secret; other devices are unaffected. Clearing the MQTT username selects anonymous access and clears the saved MQTT password. API reads expose only `HasActivationKey` and `HasMqttPassword`.
 
 ### 4.2 TagDefinition
 
@@ -143,7 +153,7 @@ stateDiagram-v2
 ### 5.3 Publish loop
 
 1. Create the transport selected by the definition.
-2. Connect and, for WAGO Cloud, complete protocol initialization.
+2. Connect and, for either WAGO network transport, complete protocol negotiation and initial configuration.
 3. Mark the runtime `Running`.
 4. Generate a sample immediately.
 5. Publish the sample.
@@ -179,11 +189,24 @@ sequenceDiagram
     end
 ```
 
-### 6.2 Protocol versions and encoding
+### 6.2 Direct MQTT topic mapping
+
+`WagoPlcTelemetryTransport` uses MQTTnet with MQTT 3.1.1, clean session, a 30-second keepalive, QoS 1, optional username/password authentication, and optional system-trusted TLS. It subscribes to `{CID}/CloudHello` before publishing `{CID}/DeviceHello`, then applies the same 20-second negotiation timeout as the Azure transport.
+
+| Negotiated version | Data topic pattern | Example |
+|---|---|---|
+| 1.0 | `{CID}/{MessageType}` | `plc-01/TagValues` |
+| 1.2 | `1.2/{CID}/{MessageType}` | `1.2/plc-01/TagValues` |
+| 1.4.0 | `1.4/{CID}/{MessageType}` | `1.4/plc-01/TagValues` |
+| 1.5.0 | `1.5/{CID}/{MessageType}` | `1.5/plc-01/TagValues` |
+
+`WagoProtocolTopics` centralizes this mapping. Unlike the Azure transport, direct MQTT does not attach a `MessageType` application property; the topic carries the message type. `WagoProtocolMessages` remains transport-neutral and supplies identical JSON bodies to both network transports.
+
+### 6.3 Protocol versions and encoding
 
 The simulator offers uncompressed JSON protocol versions 1.0, 1.2, 1.4.0, and 1.5.0. It uses the version selected by `CloudHello` in subsequent `WagoProtocol` fields. Compressed variants and Sparkplug are outside the current transport contract.
 
-### 6.3 Message responsibilities
+### 6.4 Message responsibilities
 
 | Message | Responsibility |
 |---|---|
@@ -212,7 +235,7 @@ Base route: `/api/devices`
 | POST | `/stop-all` | Stop every device. |
 | GET | `/{id}/telemetry?take=25` | Read recent successful samples, newest first. |
 
-Device upsert contracts contain the per-device hostname, cloud device ID, and activation key. Device responses never contain `ActivationKey`; they expose only `HasActivationKey`.
+Device upsert contracts contain per-device cloud and MQTT settings. Device responses never contain `ActivationKey` or `MqttPassword`; they expose only `HasActivationKey` and `HasMqttPassword`.
 
 Enums use camel-case strings in JSON. Validation failures return HTTP 400; unknown IDs return HTTP 404.
 
@@ -235,22 +258,22 @@ The production build is copied into ASP.NET Core's publish output by the templat
 
 The schema contains:
 
-- `Devices` for device configuration, per-device hostnames, and cloud device IDs.
+- `Devices` for device configuration, per-device endpoints, cloud device IDs/MQTT client IDs, MQTT settings, and persisted credentials.
 - `Tags` as an owned collection with a device foreign key and cascade delete.
 
-Device saves are serialized through a semaphore and executed in a transaction: existing device rows are deleted with owned-tag cascade, current definitions and tags are inserted, and the transaction is committed. `Hostname`, `CloudDeviceId`, and `ActivationKey` are persisted per device.
+Device saves are serialized through a semaphore and executed in a transaction: existing device rows are deleted with owned-tag cascade, current definitions and tags are inserted, and the transaction is committed. `Hostname`, `CloudDeviceId`, `ActivationKey`, `MqttPort`, `MqttUsername`, `MqttPassword`, and `MqttUseTls` are persisted per device.
 
-The `PerDeviceCloudCredentials` migration adds `Devices.Hostname`, copies the former shared hostname onto existing device rows, and drops the obsolete `Subscriptions` table. `PersistDeviceActivationKeys` adds `Devices.ActivationKey`; existing rows receive an empty key until configured. When the database has no devices and legacy `App_Data/devices.json` exists, the store imports that file once and leaves it unchanged, including each legacy hostname.
+The `PerDeviceCloudCredentials` migration adds `Devices.Hostname`, copies the former shared hostname onto existing device rows, and drops the obsolete `Subscriptions` table. `PersistDeviceActivationKeys` adds `Devices.ActivationKey`; existing rows receive an empty key until configured. `AddWagoPlcMqttConfiguration` adds MQTT port, username, password, and TLS columns, assigning port 1883 to existing rows. When the database has no devices and legacy `App_Data/devices.json` exists, the store imports that file once and leaves it unchanged, including each legacy hostname.
 
-The `App_Data` directory is excluded from source control. Message counters, latest values, status, and history are intentionally not persisted. Activation keys and device definitions are restored, and devices reload in the stopped state.
+The `App_Data` directory is excluded from source control. Message counters, latest values, status, and history are intentionally not persisted. Device definitions and credentials are restored, and devices reload in the stopped state.
 
 ## 10. Security architecture
 
-- Each activation key is submitted through its device's upsert API, stored in its `Devices` row, and loaded into that device's runtime at startup.
-- API responses expose only per-device credential presence, never a key.
-- SQLite round-trip and manager-restart tests verify persistence; DTOs and API smoke tests verify that keys are not exposed.
+- Each activation key or MQTT password is submitted through its device's upsert API, stored in its `Devices` row, and loaded into that device's runtime at startup.
+- API responses expose only per-device credential presence, never a secret value.
+- SQLite round-trip and manager-restart tests verify persistence; DTOs and API smoke tests verify that credentials are not exposed.
 - `App_Data/simulator.db` contains credentials and must receive appropriate filesystem protection and backup handling.
-- Real cloud communication uses the Azure IoT Hub device SDK with MQTT/TLS.
+- Real cloud communication uses the Azure IoT Hub device SDK with MQTT/TLS. Direct MQTT can use TCP or TLS with certificates from the host system trust store; custom CA-file import is not implemented.
 - The current application does not authenticate UI/API users. Deployment must therefore be limited to a trusted local or private test environment until an authentication layer is added.
 - Error messages are shown to the operator but must not be used as a secret-logging channel; credentials must not be inserted into custom error text.
 
@@ -285,7 +308,7 @@ Current monitoring is UI-oriented. Production-like deployment would additionally
 - `npm run build` from `ClientApp`
 - `dotnet publish WagoCloudDeviceSimulator.csproj --configuration Release`
 
-The test suite covers signal behavior, protocol schemas, DWORD typing, domain validation, multi-device publishing, per-device key retention, SQLite key round-trips, manager restart recovery, legacy JSON import, and migration of shared hostnames to devices. A live WAGO Cloud contract test requires valid credentials and is intentionally not part of the credential-free test suite.
+The 23-test suite covers signal behavior, shared protocol schemas, direct MQTT topic mapping, transport selection, DWORD typing, domain validation, multi-device publishing, cloud/MQTT secret retention, anonymous MQTT access, SQLite round-trips, manager restart recovery, legacy JSON import, and schema migration. A temporary local Aedes broker and MQTT cloud responder additionally verified authenticated `DeviceHello`/`CloudHello` negotiation and version-1.2 message publication. Live WAGO Cloud and production WAGO SCADA contract tests still require customer credentials and infrastructure.
 
 ### Deployment topology
 
@@ -305,3 +328,4 @@ The MVP is a single-process, single-node application. It has no shared runtime c
 - [WAGO Cloud Connectivity application note](https://www.wago.com/us/download/public/Sparkplug_App/ApplicationNote_Cloud%2BConnectivity_Sparkplug.pdf)
 - [WAGO Cloud REST API documentation](https://wagocloudreleasenotes.blob.core.windows.net/rest-api-documentation/WAGO%20Cloud%20-%20REST-API%20Documentation.pdf)
 - [WAGO Cloud Connectivity download package, including WAGO Messaging Protocol](https://www.wago.com.cn/cn/d/15719)
+- [WAGO SCADA — WAGO Protocol device configuration](https://docs.wagoscada.cn/zh/v52/management-platform/devices/wago-protocol/)

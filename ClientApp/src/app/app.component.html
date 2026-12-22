@@ -62,7 +62,7 @@
                 <span class="device-icon" aria-hidden="true">▣</span>
                 <span class="device-title">
                   <strong>{{ device.name }}</strong>
-                  <small>{{ device.transport === 'wagoCloud' ? device.cloudDeviceId : 'Local preview transport' }}</small>
+                  <small>{{ device.transport === 'preview' ? 'Local preview transport' : device.cloudDeviceId }}</small>
                 </span>
                 <span class="status-badge status-{{ device.status }}"><i></i>{{ device.status }}</span>
               </button>
@@ -104,14 +104,15 @@
                 <span class="eyebrow">Live device view</span>
                 <h2>{{ selected.name }}</h2>
               </div>
-              <span class="protocol-pill">{{ selected.transport === 'wagoCloud' ? 'WAGO Cloud' : 'Preview' }}</span>
+              <span class="protocol-pill">{{ selected.transport === 'wagoCloud' ? 'WAGO Cloud' : (selected.transport === 'wagoPlc' ? 'WAGO PLC · WAGO Protocol' : 'Preview') }}</span>
             </div>
 
             <dl class="detail-facts">
               <div><dt>Collection</dt><dd>{{ selected.collectionName }} / {{ selected.collectionId }}</dd></div>
               <div><dt>Controller</dt><dd>{{ selected.orderNumber }}</dd></div>
               <div><dt>Last telemetry</dt><dd>{{ selected.lastTelemetryAt ? (selected.lastTelemetryAt | date:'HH:mm:ss') : 'Not sent yet' }}</dd></div>
-              <div><dt>Cloud credential</dt><dd>{{ selected.transport === 'preview' ? 'Not required' : (selected.hasActivationKey ? 'Configured' : 'Missing') }}</dd></div>
+              <div><dt>Endpoint</dt><dd>{{ selected.transport === 'preview' ? 'Local' : selected.hostname }}{{ selected.transport === 'wagoPlc' ? ':' + selected.mqttPort + (selected.mqttUseTls ? ' · TLS' : ' · TCP') : '' }}</dd></div>
+              <div><dt>Credential</dt><dd>{{ selected.transport === 'preview' ? 'Not required' : (selected.transport === 'wagoPlc' ? (selected.mqttUsername ? (selected.hasMqttPassword ? 'Username + password' : 'Username only') : 'Anonymous') : (selected.hasActivationKey ? 'Configured' : 'Missing')) }}</dd></div>
             </dl>
 
             <h3 class="section-title">Current tag values</h3>
@@ -168,7 +169,7 @@
 
     <footer>
       <span>Local preview requires no cloud account.</span>
-      <span>Activation keys are stored in SQLite and never returned by the API.</span>
+      <span>Activation keys and MQTT passwords are stored in SQLite and never returned by the API.</span>
     </footer>
   </main>
 </div>
@@ -199,7 +200,8 @@
               <span>Transport</span>
               <select name="transport" [(ngModel)]="draft.transport">
                 <option value="preview">Local preview</option>
-                <option value="wagoCloud">WAGO Cloud</option>
+                <option value="wagoCloud">WAGO Cloud (Azure IoT Hub)</option>
+                <option value="wagoPlc">WAGO PLC (on-premise MQTT)</option>
               </select>
             </label>
             <label class="field">
@@ -246,6 +248,47 @@
               </div>
               <p class="security-note">
                 The hostname, cloud device ID, and activation key are stored in SQLite. The activation key is never returned by the API. When editing, leave it blank to keep the current saved key.
+              </p>
+            </section>
+          }
+
+          @if (draft.transport === 'wagoPlc') {
+            <section class="cloud-settings">
+              <div class="section-heading">
+                <h3>WAGO PLC · WAGO Protocol</h3>
+                <span>On-premise MQTT broker</span>
+              </div>
+              <div class="form-grid">
+                <label class="field">
+                  <span>Broker hostname or IP</span>
+                  <input name="hostname" [(ngModel)]="draft.hostname" required maxlength="253" autocomplete="off" placeholder="mqtt.local" />
+                </label>
+                <label class="field">
+                  <span>Broker port</span>
+                  <input name="mqttPort" type="number" [(ngModel)]="draft.mqttPort" min="1" max="65535" required />
+                </label>
+                <label class="field full-width">
+                  <span>MQTT client ID</span>
+                  <input name="cloudDeviceId" [(ngModel)]="draft.cloudDeviceId" required autocomplete="off" placeholder="simulated-plc-01" />
+                </label>
+                <label class="field">
+                  <span>Username (optional)</span>
+                  <input name="mqttUsername" [(ngModel)]="draft.mqttUsername" maxlength="256" autocomplete="off" placeholder="Blank for anonymous access" />
+                </label>
+                <label class="field">
+                  <span>Password (optional)</span>
+                  <input name="mqttPassword" type="password" [(ngModel)]="draft.mqttPassword" maxlength="512" autocomplete="new-password" [placeholder]="editorHasMqttPassword ? 'Leave blank to keep the saved password' : 'MQTT password'" />
+                </label>
+                <label class="field full-width">
+                  <span>Transport security</span>
+                  <select name="mqttUseTls" [(ngModel)]="draft.mqttUseTls">
+                    <option [ngValue]="false">TCP without TLS</option>
+                    <option [ngValue]="true">MQTT over TLS (system trusted CA)</option>
+                  </select>
+                </label>
+              </div>
+              <p class="security-note">
+                Uses WAGO Protocol with the same JSON bodies as WAGO Cloud, carried on direct MQTT topics. The password is stored in SQLite and never returned by the API. Leave it blank to keep the saved password; clear the username to switch to anonymous access.
               </p>
             </section>
           }

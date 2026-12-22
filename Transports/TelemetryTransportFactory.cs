@@ -8,6 +8,7 @@ public sealed class TelemetryTransportFactory
     {
         DeviceTransport.Preview => new PreviewTelemetryTransport(),
         DeviceTransport.WagoCloud => new WagoCloudTelemetryTransport(),
+        DeviceTransport.WagoPlc => new WagoPlcTelemetryTransport(),
         _ => throw new ArgumentOutOfRangeException(nameof(device), device.Transport, "Unknown transport")
     };
 }

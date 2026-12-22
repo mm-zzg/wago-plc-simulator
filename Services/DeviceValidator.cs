@@ -36,6 +36,26 @@ public static partial class DeviceValidator
                 errors.Add("Activation key is required to start a WAGO Cloud device.");
         }
 
+        if (device.Transport == DeviceTransport.WagoPlc)
+        {
+            if (string.IsNullOrWhiteSpace(device.Hostname) ||
+                Uri.CheckHostName(device.Hostname) == UriHostNameType.Unknown)
+                errors.Add("A valid MQTT broker hostname or IP address is required.");
+
+            if (string.IsNullOrWhiteSpace(device.CloudDeviceId) ||
+                device.CloudDeviceId.IndexOfAny(['/', '+', '#']) >= 0)
+                errors.Add("An MQTT client ID is required and cannot contain /, + or #.");
+
+            if (device.MqttPort is < 1 or > 65535)
+                errors.Add("MQTT broker port must be between 1 and 65535.");
+
+            if (device.MqttUsername.Length > 256)
+                errors.Add("MQTT username cannot exceed 256 characters.");
+
+            if (device.MqttPassword.Length > 512)
+                errors.Add("MQTT password cannot exceed 512 characters.");
+        }
+
         if (device.Tags.Count is < 1 or > 50)
             errors.Add("Configure between 1 and 50 tags per device.");
 

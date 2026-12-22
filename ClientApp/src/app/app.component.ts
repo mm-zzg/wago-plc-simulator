@@ -29,6 +29,7 @@ export class AppComponent implements OnInit, OnDestroy {
   editor: UpsertDeviceRequest | null = null;
   editingId: string | null = null;
   editorHasActivationKey = false;
+  editorHasMqttPassword = false;
   busy = false;
   error = '';
   editorError = '';
@@ -96,6 +97,7 @@ export class AppComponent implements OnInit, OnDestroy {
   openNew(): void {
     this.editingId = null;
     this.editorHasActivationKey = false;
+    this.editorHasMqttPassword = false;
     this.editor = emptyDevice();
     this.editorError = '';
   }
@@ -103,12 +105,17 @@ export class AppComponent implements OnInit, OnDestroy {
   openEdit(device: DeviceDto): void {
     this.editingId = device.id;
     this.editorHasActivationKey = device.hasActivationKey;
+    this.editorHasMqttPassword = device.hasMqttPassword;
     this.editor = {
       name: device.name,
       transport: device.transport,
       hostname: device.hostname,
       cloudDeviceId: device.cloudDeviceId,
       activationKey: '',
+      mqttPort: device.mqttPort,
+      mqttUsername: device.mqttUsername,
+      mqttPassword: '',
+      mqttUseTls: device.mqttUseTls,
       telemetryIntervalMs: device.telemetryIntervalMs,
       collectionId: device.collectionId,
       collectionName: device.collectionName,
@@ -123,6 +130,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.editor = null;
     this.editingId = null;
     this.editorHasActivationKey = false;
+    this.editorHasMqttPassword = false;
     this.editorError = '';
   }
 

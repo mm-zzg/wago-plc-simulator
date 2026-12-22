@@ -1,4 +1,4 @@
-export type DeviceTransport = 'preview' | 'wagoCloud';
+export type DeviceTransport = 'preview' | 'wagoCloud' | 'wagoPlc';
 export type DeviceStatus = 'stopped' | 'connecting' | 'running' | 'faulted';
 export type SignalKind = 'sine' | 'randomWalk' | 'counter' | 'constant' | 'toggle';
 export type TagValueType = 'real' | 'dword' | 'bool' | 'string';
@@ -21,6 +21,10 @@ export interface UpsertDeviceRequest {
   hostname: string;
   cloudDeviceId: string;
   activationKey: string;
+  mqttPort: number;
+  mqttUsername: string;
+  mqttPassword: string;
+  mqttUseTls: boolean;
   telemetryIntervalMs: number;
   collectionId: number;
   collectionName: string;
@@ -29,9 +33,10 @@ export interface UpsertDeviceRequest {
   tags: TagDefinition[];
 }
 
-export interface DeviceDto extends Omit<UpsertDeviceRequest, 'activationKey'> {
+export interface DeviceDto extends Omit<UpsertDeviceRequest, 'activationKey' | 'mqttPassword'> {
   id: string;
   hasActivationKey: boolean;
+  hasMqttPassword: boolean;
   status: DeviceStatus;
   lastError: string | null;
   lastTelemetryAt: string | null;
@@ -72,6 +77,10 @@ export function emptyDevice(): UpsertDeviceRequest {
     hostname: 'wagocloud.azure-devices.net',
     cloudDeviceId: '',
     activationKey: '',
+    mqttPort: 1883,
+    mqttUsername: '',
+    mqttPassword: '',
+    mqttUseTls: false,
     telemetryIntervalMs: 5000,
     collectionId: 0,
     collectionName: 'ProcessData',

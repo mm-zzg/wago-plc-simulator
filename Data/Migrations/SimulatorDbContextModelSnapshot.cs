@@ -51,6 +51,23 @@ namespace WagoCloudDeviceSimulator.Data.Migrations
                         .HasMaxLength(253)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("MqttPassword")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("MqttPort")
+                        .HasDefaultValue(1883)
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("MqttUseTls")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("MqttUsername")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(80)

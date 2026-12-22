@@ -3,7 +3,8 @@ namespace WagoCloudDeviceSimulator.Models;
 public enum DeviceTransport
 {
     Preview,
-    WagoCloud
+    WagoCloud,
+    WagoPlc
 }
 
 public enum DeviceStatus

@@ -1,6 +1,6 @@
 # WAGO Cloud Device Simulator
 
-A multi-device telemetry simulator built from the **Angular and ASP.NET Core** template. It includes a credential-free local preview mode and a WAGO Cloud transport that negotiates the WAGO Messaging Protocol and publishes collection/tag telemetry over MQTT/TLS.
+A multi-device telemetry simulator built from the **Angular and ASP.NET Core** template. It includes a credential-free local preview mode, WAGO Cloud publishing through Azure IoT Hub, and **WAGO PLC** publishing to an on-premise MQTT broker. Both network transports use **WAGO Protocol** negotiation and the same JSON message bodies.
 
 ## Included
 
@@ -10,8 +10,9 @@ A multi-device telemetry simulator built from the **Angular and ASP.NET Core** t
 - Sine, random-walk, counter, constant, and toggle signals.
 - Current values, connection status, error/retry state, and recent telemetry.
 - WAGO `DeviceHello`, `DeviceInfo`, `DeviceState`, `TagConfiguration`, and `TagValues` messages.
-- EF Core SQLite persistence for devices, tags, and per-device IoT Hub hostnames.
+- EF Core SQLite persistence for devices, tags, cloud endpoints, and on-premise MQTT settings.
 - Per-device cloud device IDs and SQLite-persisted activation keys in the device editor.
+- Per-device MQTT client IDs, optional username/password authentication, configurable ports, and optional TLS.
 - Automated backend tests and an Angular production UI.
 
 ## Documentation
@@ -24,6 +25,7 @@ A multi-device telemetry simulator built from the **Angular and ASP.NET Core** t
 - .NET 10 SDK
 - Node.js 22 LTS with npm (use a release supported by Angular 22)
 - A WAGO Cloud subscription and pre-registered devices only for real cloud publishing
+- An on-premise MQTT 3.1.1 broker and WAGO Protocol-compatible cloud application only for WAGO PLC publishing
 
 ## Run locally
 
@@ -71,7 +73,7 @@ $env:SIMULATOR_HTTP_PORT = "9090"
 docker compose up --build -d
 ```
 
-The `simulator-data` named volume mounts `/app/App_Data`, preserving the SQLite database, device definitions, and activation keys when the container is recreated. `docker compose down` preserves this volume; `docker compose down -v` permanently deletes the stored configuration and credentials.
+The `simulator-data` named volume mounts `/app/App_Data`, preserving the SQLite database, device definitions, activation keys, and MQTT passwords when the container is recreated. `docker compose down` preserves this volume; `docker compose down -v` permanently deletes the stored configuration and credentials. The simulator makes outbound MQTT connections; no additional inbound container port is required for WAGO PLC devices.
 
 Useful commands:
 
@@ -84,9 +86,11 @@ The container serves HTTP on port 8080. Use a TLS-enabled reverse proxy when exp
 
 ## Configuration storage
 
-Configuration is stored in `App_Data/simulator.db` using EF Core migrations. The database contains `Devices` and `Tags` tables and is created automatically at startup. Each device row includes its IoT Hub hostname and cloud device ID. If the database is empty and a legacy `App_Data/devices.json` file exists, its devices are imported once; the JSON file is left unchanged.
+Configuration is stored in `App_Data/simulator.db` using EF Core migrations. The database contains `Devices` and `Tags` tables and is created automatically at startup. Each device row includes its cloud endpoint or MQTT broker settings. If the database is empty and a legacy `App_Data/devices.json` file exists, its devices are imported once; the JSON file is left unchanged.
 
-The `PerDeviceCloudCredentials` migration copies the previous shared hostname onto existing device rows before removing the obsolete `Subscriptions` table. The `PersistDeviceActivationKeys` migration adds `Devices.ActivationKey`. Each device's activation key is stored in SQLite and restored after restart, but is never returned by the API. Protect `App_Data/simulator.db` as a credential-bearing file.
+The `PerDeviceCloudCredentials` migration copies the previous shared hostname onto existing device rows before removing the obsolete `Subscriptions` table. `PersistDeviceActivationKeys` adds `Devices.ActivationKey`. `AddWagoPlcMqttConfiguration` adds the MQTT port, username, password, and TLS flag, defaulting existing devices to port 1883.
+
+Activation keys and MQTT passwords are stored in SQLite and restored after restart, but are never returned by the API. A blank password during an update preserves the saved password. Clearing the MQTT username switches the device to anonymous access and clears its saved password. Protect `App_Data/simulator.db` as a credential-bearing file.
 
 ## Connect a real WAGO Cloud device
 
@@ -96,6 +100,16 @@ The `PerDeviceCloudCredentials` migration copies the previous shared hostname on
 4. Configure the collection, tags, and interval. Saving stops and replaces only the edited device's runtime.
 5. Permit outbound MQTT/TLS traffic on port 8883 and ensure the host clock is synchronized.
 6. Start the device. Its status changes from `connecting` to `running` after protocol negotiation and configuration.
+
+## Connect a WAGO PLC through an on-premise MQTT broker
+
+1. Add or edit a simulator device and select **WAGO PLC (on-premise MQTT)**.
+2. Enter the broker hostname/IP and port, plus a unique MQTT client ID. The client ID is also used as the WAGO `{CID}` topic segment and cannot contain `/`, `+`, or `#`.
+3. Optionally enter a username and password. Leave the username blank for anonymous access. Enable TLS only when the broker presents a certificate trusted by the host's system CA store.
+4. Configure the collection, tags, and interval, then start the device.
+5. Configure the WAGO Protocol-compatible cloud application to respond to `{CID}/CloudHello` with a supported uncompressed protocol version.
+
+The simulator publishes `DeviceHello` to `{CID}/DeviceHello` and subscribes to `{CID}/CloudHello`. After negotiation, version 1.0 uses `{CID}/{MessageType}`; later versions use `{major.minor}/{CID}/{MessageType}`, such as `1.2/{CID}/TagValues`. Device information, state, and complete tag configuration are sent once after negotiation, followed by periodic tag values. JSON bodies are shared with the WAGO Cloud transport.
 
 ## REST API
 
@@ -123,6 +137,8 @@ npm run build
 Pop-Location
 ```
 
+Current verification for this version: **23 backend tests passed**, Angular production build passed, EF Core reported no pending model changes, and a local MQTT broker test verified authenticated version-1.2 negotiation and all implemented message topics.
+
 Create a production publish:
 
 ```powershell
@@ -137,6 +153,6 @@ dotnet publish/WagoCloudDeviceSimulator.dll
 
 ## Important limitations
 
-This MVP does not execute PLC programs or implement firmware update, remote access, custom cloud commands, offline backfill, multiple collections per device, GZIP protocol variants, Sparkplug, x.509, or DPS. Collections use `iec_only` sampling control because cloud-originated interval changes are not implemented.
+This MVP does not execute PLC programs or implement firmware update, remote access, custom cloud commands, offline backfill, multiple collections per device, GZIP protocol variants, Sparkplug, x.509, DPS, custom MQTT CA files, or MQTT WebSocket connections. Collections use `iec_only` sampling control because cloud-originated interval changes are not implemented.
 
-There is no built-in UI/API authentication. Use the simulator only on a trusted development machine or private test network. Live WAGO Cloud interoperability requires testing with your subscription and device credentials; the automated suite is credential-free.
+There is no built-in UI/API authentication. Use the simulator only on a trusted development machine or private test network. Live WAGO Cloud interoperability requires testing with your subscription and device credentials. The WAGO PLC transport was exercised against a temporary local MQTT broker and simulated cloud responder, but interoperability with a production WAGO SCADA installation still requires validation in your environment.
