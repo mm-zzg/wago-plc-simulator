@@ -1,4 +1,4 @@
-export type DeviceTransport = 'preview' | 'wagoCloud' | 'wagoPlc';
+export type DeviceTransport = 'wagoCloud' | 'wagoPlc';
 export type DeviceStatus = 'stopped' | 'connecting' | 'running' | 'faulted';
 export type SignalKind = 'sine' | 'randomWalk' | 'counter' | 'constant' | 'toggle';
 export type TagValueType = 'real' | 'dword' | 'bool' | 'string';
@@ -73,7 +73,7 @@ export function defaultTags(): TagDefinition[] {
 export function emptyDevice(): UpsertDeviceRequest {
   return {
     name: '',
-    transport: 'preview',
+    transport: 'wagoCloud',
     hostname: 'wagocloud.azure-devices.net',
     cloudDeviceId: '',
     activationKey: '',

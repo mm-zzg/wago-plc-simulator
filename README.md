@@ -1,6 +1,6 @@
 # WAGO Cloud Device Simulator
 
-A multi-device telemetry simulator built from the **Angular and ASP.NET Core** template. It includes a credential-free local preview mode, WAGO Cloud publishing through Azure IoT Hub, and **WAGO PLC** publishing to an on-premise MQTT broker. Both network transports use **WAGO Protocol** negotiation and the same JSON message bodies.
+A multi-device telemetry simulator built from the **Angular and ASP.NET Core** template. It supports WAGO Cloud publishing through Azure IoT Hub and **WAGO PLC** publishing to an on-premise MQTT broker. Both transports use **WAGO Protocol** negotiation and the same JSON message bodies. Devices are grouped in the fleet view by transport type and target address.
 
 ## Included
 
@@ -42,7 +42,7 @@ dotnet run
 
 The development profile launches the Angular development server through the ASP.NET Core SPA integration. Use the HTTPS URL printed by the application. The default backend profile uses `https://localhost:7192`, and Angular uses `https://localhost:44426`.
 
-On first launch, three stopped preview devices are created. Select **Start all** to generate local telemetry without any WAGO Cloud credentials.
+No devices are created on first launch. Select **Add device** and configure either WAGO Cloud or WAGO PLC connection settings.
 
 ### Troubleshooting: `Couldn't start the SPA development server`
 
@@ -88,7 +88,7 @@ The container serves HTTP on port 8080. Use a TLS-enabled reverse proxy when exp
 
 Configuration is stored in `App_Data/simulator.db` using EF Core migrations. The database contains `Devices` and `Tags` tables and is created automatically at startup. Each device row includes its cloud endpoint or MQTT broker settings. If the database is empty and a legacy `App_Data/devices.json` file exists, its devices are imported once; the JSON file is left unchanged.
 
-The `PerDeviceCloudCredentials` migration copies the previous shared hostname onto existing device rows before removing the obsolete `Subscriptions` table. `PersistDeviceActivationKeys` adds `Devices.ActivationKey`. `AddWagoPlcMqttConfiguration` adds the MQTT port, username, password, and TLS flag, defaulting existing devices to port 1883.
+The `PerDeviceCloudCredentials` migration copies the previous shared hostname onto existing device rows before removing the obsolete `Subscriptions` table. `PersistDeviceActivationKeys` adds `Devices.ActivationKey`. `AddWagoPlcMqttConfiguration` adds the MQTT port, username, password, and TLS flag, defaulting existing devices to port 1883. `RemovePreviewTransport` removes devices that used the discontinued local preview transport.
 
 Activation keys and MQTT passwords are stored in SQLite and restored after restart, but are never returned by the API. A blank password during an update preserves the saved password. Clearing the MQTT username switches the device to anonymous access and clears its saved password. Protect `App_Data/simulator.db` as a credential-bearing file.
 

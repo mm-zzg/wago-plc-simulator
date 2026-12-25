@@ -57,8 +57,9 @@ namespace WagoCloudDeviceSimulator.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<int>("MqttPort")
-                        .HasDefaultValue(1883)
-                        .HasColumnType("INTEGER");
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1883);
 
                     b.Property<bool>("MqttUseTls")
                         .HasColumnType("INTEGER");

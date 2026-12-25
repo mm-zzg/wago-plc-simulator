@@ -13,7 +13,7 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 ## 2. Goals
 
 - Run many simulated devices in one application without coupling their lifecycles.
-- Provide an immediately usable local mode that requires no cloud account.
+- Group devices by transport type and target address so devices sharing an endpoint are easy to locate.
 - Support WAGO Cloud device registration credentials supplied through the UI.
 - Support on-premise WAGO PLC broker host, port, client ID, optional username/password, and TLS settings per device.
 - Declare a collection and its tags before sending periodic tag values.
@@ -32,10 +32,9 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 
 ### 3.2 UI or backend developer
 
-1. Starts the application with the included preview devices.
-2. Starts multiple preview devices without providing credentials.
-3. Inserts or edits tags and observes current and historical samples in the browser.
-4. Uses the REST API to automate device lifecycle operations.
+1. Configures WAGO Cloud or WAGO PLC devices and observes them grouped by transport type and target address.
+2. Starts multiple devices and edits tags while inspecting current and historical samples in the browser.
+3. Uses the REST API to automate device lifecycle operations.
 
 ### 3.3 Tester
 
@@ -47,7 +46,6 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 
 ### 4.1 Implemented scope
 
-- Local preview transport.
 - WAGO Cloud transport using device symmetric-key authentication.
 - WAGO PLC transport to an on-premise MQTT broker using MQTT 3.1.1, optional username/password authentication, configurable port, and optional TLS.
 - Uncompressed WAGO Protocol negotiation for versions 1.0, 1.2, 1.4.0, and 1.5.0, with shared JSON bodies for both network transports.
@@ -56,6 +54,7 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 - REAL, DWORD, BOOL, and STRING tags.
 - Sine, random-walk, counter, constant, and toggle signal generators.
 - Individual and fleet-wide start/stop operations.
+- Fleet list grouping by transport type and target address.
 - In-memory recent telemetry, capped at 100 samples per device.
 - EF Core SQLite persistence of devices, tags, per-device IoT Hub hostnames, and MQTT broker settings.
 - Per-device cloud and MQTT connection fields in the device editor; activation keys and MQTT passwords persist in SQLite.
@@ -80,7 +79,7 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 |---|---|---|
 | FR-01 | The system shall create, read, update, and delete simulated devices. | REST endpoints and device editor are available. |
 | FR-02 | Each device shall have a locally unique name and a stable local GUID. | Duplicate names are rejected; IDs survive restart. |
-| FR-03 | A device shall use `preview`, `wagoCloud`, or `wagoPlc` transport. | Editor exposes all three options. |
+| FR-03 | A device shall use `wagoCloud` or `wagoPlc` transport. | Editor exposes both options. |
 | FR-04 | Each WAGO Cloud device shall store its IoT Hub hostname and cloud device ID and accept its activation key in the device editor. | Per-device connection fields are available; hostname and ID persist in SQLite. |
 | FR-05 | Duplicate hostname and cloud-device-ID combinations shall be rejected. | The same cloud device ID may be used on different IoT Hub hostnames, but not twice on one hostname. |
 | FR-06 | Updating a device shall stop its current runtime before replacing its definition. | Updated devices return in the stopped state. |
@@ -147,6 +146,7 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 |---|---|---|
 | FR-50 | The UI shall display configured, running, and faulted device counts and total sent messages. | Summary cards refresh every two seconds. |
 | FR-51 | The UI shall display each device's transport, interval, status, and last error. | Device cards contain live state. |
+| FR-51A | The UI shall group devices by the combination of transport type and target address. | Fleet list renders one group per transport and endpoint (IoT Hub hostname or broker hostname:port). |
 | FR-52 | The UI shall display latest values for all tags of the selected device. | Current-value cards use the latest successful sample. |
 | FR-53 | The UI shall display up to 12 recent samples, newest first. | Selected-device telemetry panel refreshes periodically. |
 | FR-54 | The server shall retain at most 100 recent samples per device. | Bounded concurrent queue prevents unbounded growth. |
@@ -157,7 +157,7 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 
 | ID | Category | Requirement |
 |---|---|---|
-| NFR-01 | Usability | A new user shall be able to start three included preview devices without any configuration. |
+| NFR-01 | Usability | A new user shall see a clear empty state with an Add device action when no devices are configured. |
 | NFR-02 | Responsiveness | The management UI shall refresh fleet state every two seconds without resetting an open editor. |
 | NFR-03 | Resource safety | Recent telemetry shall be bounded, and every device shall have only one active runtime loop. |
 | NFR-04 | Security | Activation keys and MQTT passwords shall be persisted per device in SQLite, excluded from API responses and logs, and protected as sensitive database content. |
@@ -180,7 +180,7 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 ## 8. MVP acceptance checklist
 
 - [x] Project created from the Angular and ASP.NET Core template.
-- [x] Three preview devices available on first launch.
+- [x] Devices grouped in the fleet view by transport type and target address.
 - [x] Multiple devices publish independently.
 - [x] Device and tag editor with server-side validation.
 - [x] Individual and fleet-wide lifecycle controls.

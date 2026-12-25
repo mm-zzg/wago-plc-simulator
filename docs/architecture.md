@@ -7,9 +7,8 @@
 
 The solution is a single-host web application created from the **Angular and ASP.NET Core** project template. Angular provides the device-management and live-monitoring UI. ASP.NET Core owns device definitions, simulation runtimes, protocol serialization, persistence, and cloud connections.
 
-Three transports implement the same boundary:
+Two transports implement the same boundary:
 
-- **Preview transport:** accepts generated samples without external network traffic. The runtime records them for browser monitoring.
 - **WAGO Cloud transport:** negotiates the WAGO Protocol and publishes shared JSON bodies through an Azure IoT Hub device client, using `MessageType` application properties.
 - **WAGO PLC transport (`wagoPlc`):** negotiates the same protocol with an on-premise MQTT broker through MQTTnet. It uses direct MQTT topics for the message type and reuses the same JSON body builders.
 
@@ -20,7 +19,6 @@ flowchart LR
     API --> Manager[DeviceManager]
     Manager --> Runtime[Independent DeviceRuntime per device]
     Runtime --> Signals[SignalGenerator]
-    Runtime --> Preview[PreviewTelemetryTransport]
     Runtime --> Wago[WagoCloudTelemetryTransport]
     Runtime --> Plc[WagoPlcTelemetryTransport]
     Manager --> Store[SqliteConfigurationStore]
@@ -82,7 +80,6 @@ WagoCloudDeviceSimulator/
 │   └── ApiExceptionMiddleware.cs       # ProblemDetails mapping
 ├── Transports/
 │   ├── ITelemetryTransport.cs          # Transport extension point
-│   ├── PreviewTelemetryTransport.cs
 │   ├── WagoCloudTelemetryTransport.cs  # Azure IoT Hub connection and handshake
 │   ├── WagoPlcTelemetryTransport.cs    # On-premise MQTT connection and handshake
 │   ├── WagoProtocolTopics.cs           # Direct MQTT version/topic mapping
@@ -99,7 +96,7 @@ WagoCloudDeviceSimulator/
 A device contains:
 
 - Local `Id` and unique display `Name`.
-- `Transport`: `preview`, `wagoCloud`, or `wagoPlc`.
+- `Transport`: `wagoCloud` or `wagoPlc`.
 - A persisted `Hostname` and `CloudDeviceId`, representing the IoT Hub hostname/cloud device ID for WAGO Cloud or broker hostname/MQTT client ID for WAGO PLC.
 - A per-device `ActivationKey`, persisted in SQLite and excluded from API responses.
 - `MqttPort`, `MqttUsername`, `MqttPassword`, and `MqttUseTls` for direct MQTT. The password is persisted and excluded from API responses.
@@ -161,7 +158,7 @@ stateDiagram-v2
 7. Delay for the configured interval.
 8. Repeat until cancellation or failure.
 
-All waits observe the device cancellation token. Preview and cloud failures are isolated to the owning runtime.
+All waits observe the device cancellation token. Transport failures are isolated to the owning runtime.
 
 ## 6. WAGO protocol integration
 
@@ -245,7 +242,7 @@ Starting the fleet does not fail as a single transaction when a cloud device lac
 
 The Angular application uses a standalone root component and a typed `DeviceApiService`. It has two polling flows:
 
-- Fleet list every two seconds.
+- Fleet list every two seconds, grouped by the combination of transport type and target address (IoT Hub hostname or broker hostname:port).
 - Selected-device telemetry every two seconds.
 
 An open editor is a separate local object and is not overwritten by polling. Device actions trigger an immediate refresh, while polling eventually reconciles asynchronous `Connecting`, `Running`, and `Faulted` transitions.
@@ -263,7 +260,7 @@ The schema contains:
 
 Device saves are serialized through a semaphore and executed in a transaction: existing device rows are deleted with owned-tag cascade, current definitions and tags are inserted, and the transaction is committed. `Hostname`, `CloudDeviceId`, `ActivationKey`, `MqttPort`, `MqttUsername`, `MqttPassword`, and `MqttUseTls` are persisted per device.
 
-The `PerDeviceCloudCredentials` migration adds `Devices.Hostname`, copies the former shared hostname onto existing device rows, and drops the obsolete `Subscriptions` table. `PersistDeviceActivationKeys` adds `Devices.ActivationKey`; existing rows receive an empty key until configured. `AddWagoPlcMqttConfiguration` adds MQTT port, username, password, and TLS columns, assigning port 1883 to existing rows. When the database has no devices and legacy `App_Data/devices.json` exists, the store imports that file once and leaves it unchanged, including each legacy hostname.
+The `PerDeviceCloudCredentials` migration adds `Devices.Hostname`, copies the former shared hostname onto existing device rows, and drops the obsolete `Subscriptions` table. `PersistDeviceActivationKeys` adds `Devices.ActivationKey`; existing rows receive an empty key until configured. `AddWagoPlcMqttConfiguration` adds MQTT port, username, password, and TLS columns, assigning port 1883 to existing rows. `RemovePreviewTransport` deletes devices stored with the discontinued preview transport. When the database has no devices and legacy `App_Data/devices.json` exists, the store imports compatible network devices once and leaves the file unchanged, including each legacy hostname; legacy preview entries are skipped.
 
 The `App_Data` directory is excluded from source control. Message counters, latest values, status, and history are intentionally not persisted. Device definitions and credentials are restored, and devices reload in the stopped state.
 

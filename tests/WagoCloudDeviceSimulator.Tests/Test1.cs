@@ -104,7 +104,7 @@ public sealed class WagoProtocolMessagesTests
     [TestMethod]
     public void Tag_configuration_declares_collection_and_typed_tags()
     {
-        var device = DeviceDefinition.CreatePreview("Line A");
+        var device = DeviceDefinition.Create("Line A");
 
         var json = Serialize(WagoProtocolMessages.TagConfiguration(device, "1.5.0"));
         var collection = json.RootElement.GetProperty("Collections")[0];
@@ -120,7 +120,7 @@ public sealed class WagoProtocolMessagesTests
     [TestMethod]
     public void Tag_values_uses_wago_protocol_envelope()
     {
-        var device = DeviceDefinition.CreatePreview("Line A");
+        var device = DeviceDefinition.Create("Line A");
         var sample = new TelemetrySample(
             new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
             new Dictionary<string, object?> { ["Temperature"] = 22.5 });
@@ -161,7 +161,7 @@ public sealed class WagoProtocolTopicsTests
     [TestMethod]
     public void Factory_selects_direct_mqtt_for_wago_plc()
     {
-        var device = DeviceDefinition.CreatePreview("PLC");
+        var device = DeviceDefinition.Create("PLC");
         device.Transport = DeviceTransport.WagoPlc;
 
         Assert.IsInstanceOfType<WagoPlcTelemetryTransport>(new TelemetryTransportFactory().Create(device));
@@ -174,7 +174,7 @@ public sealed class DeviceValidatorTests
     [TestMethod]
     public void Cloud_device_requires_its_own_activation_key_when_starting()
     {
-        var device = DeviceDefinition.CreatePreview("Cloud device");
+        var device = DeviceDefinition.Create("Cloud device");
         device.Transport = DeviceTransport.WagoCloud;
         device.CloudDeviceId = "cloud-device-1";
 
@@ -185,7 +185,7 @@ public sealed class DeviceValidatorTests
     [TestMethod]
     public void Wago_plc_requires_a_topic_safe_client_id_and_valid_port()
     {
-        var device = DeviceDefinition.CreatePreview("PLC device");
+        var device = DeviceDefinition.Create("PLC device");
         device.Transport = DeviceTransport.WagoPlc;
         device.Hostname = "mqtt.local";
         device.CloudDeviceId = "plc/invalid";
@@ -201,7 +201,7 @@ public sealed class DeviceValidatorTests
     [TestMethod]
     public void Duplicate_tag_names_are_rejected_case_insensitively()
     {
-        var device = DeviceDefinition.CreatePreview("Invalid device");
+        var device = DeviceDefinition.Create("Invalid device");
         device.Tags =
         [
             new TagDefinition { Name = "Temperature" },
@@ -216,13 +216,13 @@ public sealed class DeviceValidatorTests
 public sealed class DeviceManagerTests
 {
     [TestMethod]
-    public async Task Multiple_preview_devices_generate_independent_telemetry()
+    public async Task Multiple_devices_generate_independent_telemetry()
     {
-        var manager = new DeviceManager(new InMemoryConfigurationStore(), new TelemetryTransportFactory());
+        var manager = new DeviceManager(new InMemoryConfigurationStore(), new FakeTransportFactory());
         await manager.InitializeAsync(CancellationToken.None);
 
-        var first = await manager.CreateAsync(Request("Test Line A"), CancellationToken.None);
-        var second = await manager.CreateAsync(Request("Test Line B"), CancellationToken.None);
+        var first = await manager.CreateAsync(Request("Test Line A", "test-device-a"), CancellationToken.None);
+        var second = await manager.CreateAsync(Request("Test Line B", "test-device-b"), CancellationToken.None);
         await manager.StartAllAsync(CancellationToken.None);
         await Task.Delay(900);
         await manager.StopAllAsync(CancellationToken.None);
@@ -311,18 +311,36 @@ public sealed class DeviceManagerTests
 
     private static UpsertDeviceRequest Request(
         string name,
-        string? cloudDeviceId = null,
+        string cloudDeviceId,
         string hostname = "wagocloud.azure-devices.net",
         string activationKey = "device-secret") => new()
     {
         Name = name,
-        Transport = cloudDeviceId is null ? DeviceTransport.Preview : DeviceTransport.WagoCloud,
+        Transport = DeviceTransport.WagoCloud,
         Hostname = hostname,
-        CloudDeviceId = cloudDeviceId ?? string.Empty,
-        ActivationKey = cloudDeviceId is null ? string.Empty : activationKey,
+        CloudDeviceId = cloudDeviceId,
+        ActivationKey = activationKey,
         TelemetryIntervalMs = 500,
         Tags = TagDefinition.CreateDefaults()
     };
+
+    private sealed class FakeTransportFactory : TelemetryTransportFactory
+    {
+        public override ITelemetryTransport Create(DeviceDefinition device) => new FakeTelemetryTransport();
+    }
+
+    private sealed class FakeTelemetryTransport : ITelemetryTransport
+    {
+        public Task ConnectAsync(DeviceDefinition device, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public Task PublishAsync(
+            DeviceDefinition device,
+            TelemetrySample sample,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
 
     private sealed class InMemoryConfigurationStore : ISimulatorConfigurationStore
     {
@@ -351,7 +369,7 @@ public sealed class SqliteConfigurationStoreTests
         try
         {
             var store = CreateStore(directory, out var connectionString);
-            var device = DeviceDefinition.CreatePreview("SQLite device");
+            var device = DeviceDefinition.Create("SQLite device");
             device.Transport = DeviceTransport.WagoCloud;
             device.CloudDeviceId = "sqlite-device";
             device.Hostname = "device-specific.azure-devices.net";
@@ -380,7 +398,7 @@ public sealed class SqliteConfigurationStoreTests
         try
         {
             var store = CreateStore(directory, out _);
-            var device = DeviceDefinition.CreatePreview("SQLite PLC");
+            var device = DeviceDefinition.Create("SQLite PLC");
             device.Transport = DeviceTransport.WagoPlc;
             device.Hostname = "mqtt.local";
             device.CloudDeviceId = "sqlite-plc-01";
@@ -412,16 +430,32 @@ public sealed class SqliteConfigurationStoreTests
         {
             var appData = Path.Combine(directory, "App_Data");
             Directory.CreateDirectory(appData);
-            var device = DeviceDefinition.CreatePreview("Legacy JSON device");
-            var json = JsonSerializer.Serialize(new[]
+            var device = DeviceDefinition.Create("Legacy JSON device");
+            var previewDevice = DeviceDefinition.Create("Legacy preview device");
+            var json = JsonSerializer.Serialize(new object[]
             {
+                new
+                {
+                    id = previewDevice.Id,
+                    name = previewDevice.Name,
+                    transport = "preview",
+                    hostname = "legacy.azure-devices.net",
+                    cloudDeviceId = "",
+                    telemetryIntervalMs = 5000,
+                    collectionId = 0,
+                    collectionName = "ProcessData",
+                    orderNumber = "750-8202",
+                    firmwareVersion = "04.06.10",
+                    tags = previewDevice.Tags
+                },
                 new
                 {
                     id = device.Id,
                     name = device.Name,
-                    transport = "preview",
+                    transport = "wagoCloud",
                     hostname = "legacy.azure-devices.net",
-                    cloudDeviceId = "",
+                    cloudDeviceId = "legacy-cloud-device",
+                    activationKey = "legacy-secret",
                     telemetryIntervalMs = 5000,
                     collectionId = 0,
                     collectionName = "ProcessData",
@@ -439,6 +473,7 @@ public sealed class SqliteConfigurationStoreTests
             Assert.HasCount(1, firstLoad);
             Assert.HasCount(1, secondLoad);
             Assert.AreEqual("Legacy JSON device", firstLoad[0].Name);
+            Assert.AreEqual(DeviceTransport.WagoCloud, firstLoad[0].Transport);
             Assert.HasCount(4, firstLoad[0].Tags);
             Assert.AreEqual("legacy.azure-devices.net", firstLoad[0].Hostname);
         }
@@ -459,6 +494,7 @@ public sealed class SqliteConfigurationStoreTests
                 .UseSqlite(connectionString)
                 .Options;
             var deviceId = Guid.NewGuid();
+            var previewId = Guid.NewGuid();
 
             await using (var context = new SimulatorDbContext(options))
             {
@@ -468,7 +504,9 @@ public sealed class SqliteConfigurationStoreTests
                         (Id, Name, Transport, CloudDeviceId, TelemetryIntervalMs, CollectionId,
                          CollectionName, OrderNumber, FirmwareVersion)
                     VALUES
-                        ({deviceId}, 'Upgraded device', 'preview', '', 5000, 0,
+                        ({deviceId}, 'Upgraded device', 'WagoCloud', 'cloud-device', 5000, 0,
+                         'ProcessData', '750-8202', '04.06.10'),
+                        ({previewId}, 'Removed preview device', 'Preview', '', 5000, 0,
                          'ProcessData', '750-8202', '04.06.10')
                     """);
                 await context.Database.ExecuteSqlInterpolatedAsync($"""
@@ -483,6 +521,7 @@ public sealed class SqliteConfigurationStoreTests
             var loaded = (await store.LoadDevicesAsync(CancellationToken.None)).Single();
 
             Assert.AreEqual(deviceId, loaded.Id);
+            Assert.AreEqual(DeviceTransport.WagoCloud, loaded.Transport);
             Assert.AreEqual("shared-before-upgrade.azure-devices.net", loaded.Hostname);
             Assert.AreEqual(1883, loaded.MqttPort);
             Assert.AreEqual(string.Empty, loaded.MqttPassword);

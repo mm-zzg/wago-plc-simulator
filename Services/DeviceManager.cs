@@ -108,15 +108,6 @@ public sealed class DeviceManager
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
         var definitions = await _store.LoadDevicesAsync(cancellationToken);
-        if (definitions.Count == 0)
-        {
-            definitions =
-            [
-                DeviceDefinition.CreatePreview("Packaging Line A"),
-                DeviceDefinition.CreatePreview("Energy Meter B"),
-                DeviceDefinition.CreatePreview("HVAC Demo C")
-            ];
-        }
 
         foreach (var definition in definitions)
         {

@@ -16,6 +16,9 @@ public static partial class DeviceValidator
         if (device.TelemetryIntervalMs is < 500 or > 300000)
             errors.Add("Telemetry interval must be between 500 and 300000 milliseconds.");
 
+        if (!Enum.IsDefined(device.Transport))
+            errors.Add("Select a supported transport type.");
+
         if (device.CollectionId is < 0 or > 255)
             errors.Add("Collection ID must be between 0 and 255.");
 

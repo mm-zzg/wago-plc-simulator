@@ -6,7 +6,7 @@ public sealed class DeviceDefinition
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "Simulated device";
-    public DeviceTransport Transport { get; set; } = DeviceTransport.Preview;
+    public DeviceTransport Transport { get; set; } = DeviceTransport.WagoCloud;
     public string Hostname { get; set; } = "wagocloud.azure-devices.net";
     public string CloudDeviceId { get; set; } = string.Empty;
 
@@ -45,7 +45,7 @@ public sealed class DeviceDefinition
         Tags = Tags.Select(tag => tag.Clone()).ToList()
     };
 
-    public static DeviceDefinition CreatePreview(string name) => new()
+    public static DeviceDefinition Create(string name) => new()
     {
         Name = name,
         Tags = TagDefinition.CreateDefaults()

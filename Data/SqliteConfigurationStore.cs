@@ -75,10 +75,22 @@ public sealed class SqliteConfigurationStore : ISimulatorConfigurationStore
             return Array.Empty<DeviceDefinition>();
 
         await using var stream = File.OpenRead(_legacyJsonPath);
-        var devices = await JsonSerializer.DeserializeAsync<List<DeviceDefinition>>(
-            stream,
-            _legacyJsonOptions,
-            cancellationToken);
-        return devices ?? new List<DeviceDefinition>();
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+            return Array.Empty<DeviceDefinition>();
+
+        var devices = new List<DeviceDefinition>();
+        foreach (var element in document.RootElement.EnumerateArray())
+        {
+            if (element.TryGetProperty("transport", out var transport) &&
+                string.Equals(transport.GetString(), "preview", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var device = element.Deserialize<DeviceDefinition>(_legacyJsonOptions);
+            if (device is not null)
+                devices.Add(device);
+        }
+
+        return devices;
     }
 }

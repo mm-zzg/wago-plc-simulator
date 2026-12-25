@@ -5,11 +5,20 @@ import { Subscription, interval } from 'rxjs';
 import { DeviceApiService } from './services/device-api.service';
 import {
   DeviceDto,
+  DeviceTransport,
   TagDefinition,
   TelemetrySample,
   UpsertDeviceRequest,
   emptyDevice
 } from './services/device.models';
+
+export interface DeviceGroup {
+  key: string;
+  transport: DeviceTransport;
+  transportLabel: string;
+  targetAddress: string;
+  devices: DeviceDto[];
+}
 
 @Component({
   selector: 'app-root',
@@ -51,6 +60,37 @@ export class AppComponent implements OnInit, OnDestroy {
 
   get selectedDevice(): DeviceDto | undefined {
     return this.devices.find(device => device.id === this.selectedId);
+  }
+
+  get deviceGroups(): DeviceGroup[] {
+    const groups = new Map<string, DeviceGroup>();
+    for (const device of this.devices) {
+      const targetAddress = this.targetAddress(device);
+      const key = `${device.transport}|${targetAddress.toLowerCase()}`;
+      let group = groups.get(key);
+      if (!group) {
+        group = {
+          key,
+          transport: device.transport,
+          transportLabel: this.transportLabel(device.transport),
+          targetAddress,
+          devices: []
+        };
+        groups.set(key, group);
+      }
+      group.devices.push(device);
+    }
+    return [...groups.values()].sort((a, b) =>
+      a.transportLabel.localeCompare(b.transportLabel) ||
+      a.targetAddress.localeCompare(b.targetAddress, undefined, { sensitivity: 'base' }));
+  }
+
+  targetAddress(device: DeviceDto): string {
+    return device.transport === 'wagoPlc' ? `${device.hostname}:${device.mqttPort}` : device.hostname;
+  }
+
+  transportLabel(transport: DeviceTransport): string {
+    return transport === 'wagoPlc' ? 'WAGO PLC' : 'WAGO Cloud';
   }
 
   get runningCount(): number {

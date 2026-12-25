@@ -45,7 +45,7 @@
       <div class="toolbar">
         <div>
           <h2>Device fleet</h2>
-          <p>Preview locally or publish with WAGO Protocol over MQTT/TLS.</p>
+          <p>Publish to WAGO Cloud or an on-premise MQTT broker using WAGO Protocol.</p>
         </div>
         <div class="toolbar-actions">
           <button class="button secondary" type="button" (click)="startAll()" [disabled]="busy || devices.length === 0">▶ Start all</button>
@@ -56,37 +56,48 @@
 
       <div class="workspace-grid">
         <div class="device-list">
-          @for (device of devices; track device.id) {
-            <article class="device-card" [class.selected]="device.id === selectedId">
-              <button class="device-heading" type="button" (click)="selectDevice(device.id)">
-                <span class="device-icon" aria-hidden="true">▣</span>
-                <span class="device-title">
-                  <strong>{{ device.name }}</strong>
-                  <small>{{ device.transport === 'preview' ? 'Local preview transport' : device.cloudDeviceId }}</small>
-                </span>
-                <span class="status-badge status-{{ device.status }}"><i></i>{{ device.status }}</span>
-              </button>
+          @for (group of deviceGroups; track group.key) {
+            <section class="device-group">
+              <header class="device-group-header">
+                <span class="group-transport">{{ group.transportLabel }}</span>
+                <span class="group-target" [title]="group.targetAddress">{{ group.targetAddress }}</span>
+                <span class="group-count" [attr.aria-label]="group.devices.length + ' devices'">{{ group.devices.length }}</span>
+              </header>
+              <div class="device-group-list">
+                @for (device of group.devices; track device.id) {
+                  <article class="device-card" [class.selected]="device.id === selectedId">
+                    <button class="device-heading" type="button" (click)="selectDevice(device.id)">
+                      <span class="device-icon" aria-hidden="true">▣</span>
+                      <span class="device-title">
+                        <strong>{{ device.name }}</strong>
+                        <small>{{ device.cloudDeviceId }}</small>
+                      </span>
+                      <span class="status-badge status-{{ device.status }}"><i></i>{{ device.status }}</span>
+                    </button>
 
-              <div class="device-meta">
-                <span><b>{{ device.tags.length }}</b> tags</span>
-                <span><b>{{ device.telemetryIntervalMs / 1000 | number:'1.0-1' }}s</b> interval</span>
-                <span><b>{{ device.messagesSent | number }}</b> sent</span>
-              </div>
+                    <div class="device-meta">
+                      <span><b>{{ device.tags.length }}</b> tags</span>
+                      <span><b>{{ device.telemetryIntervalMs / 1000 | number:'1.0-1' }}s</b> interval</span>
+                      <span><b>{{ device.messagesSent | number }}</b> sent</span>
+                    </div>
 
-              @if (device.lastError) {
-                <p class="device-error" [title]="device.lastError">{{ device.lastError }}</p>
-              }
+                    @if (device.lastError) {
+                      <p class="device-error" [title]="device.lastError">{{ device.lastError }}</p>
+                    }
 
-              <div class="device-actions">
-                @if (device.status === 'stopped') {
-                  <button class="text-button start" type="button" (click)="start(device)" [disabled]="busy">▶ Start</button>
-                } @else {
-                  <button class="text-button" type="button" (click)="stop(device)" [disabled]="busy">■ Stop</button>
+                    <div class="device-actions">
+                      @if (device.status === 'stopped') {
+                        <button class="text-button start" type="button" (click)="start(device)" [disabled]="busy">▶ Start</button>
+                      } @else {
+                        <button class="text-button" type="button" (click)="stop(device)" [disabled]="busy">■ Stop</button>
+                      }
+                      <button class="text-button" type="button" (click)="openEdit(device)" [disabled]="busy">Edit</button>
+                      <button class="text-button danger" type="button" (click)="delete(device)" [disabled]="busy">Delete</button>
+                    </div>
+                  </article>
                 }
-                <button class="text-button" type="button" (click)="openEdit(device)" [disabled]="busy">Edit</button>
-                <button class="text-button danger" type="button" (click)="delete(device)" [disabled]="busy">Delete</button>
               </div>
-            </article>
+            </section>
           } @empty {
             <div class="empty-state">
               <span>▣</span>
@@ -104,15 +115,15 @@
                 <span class="eyebrow">Live device view</span>
                 <h2>{{ selected.name }}</h2>
               </div>
-              <span class="protocol-pill">{{ selected.transport === 'wagoCloud' ? 'WAGO Cloud' : (selected.transport === 'wagoPlc' ? 'WAGO PLC · WAGO Protocol' : 'Preview') }}</span>
+              <span class="protocol-pill">{{ selected.transport === 'wagoCloud' ? 'WAGO Cloud' : 'WAGO PLC · WAGO Protocol' }}</span>
             </div>
 
             <dl class="detail-facts">
               <div><dt>Collection</dt><dd>{{ selected.collectionName }} / {{ selected.collectionId }}</dd></div>
               <div><dt>Controller</dt><dd>{{ selected.orderNumber }}</dd></div>
               <div><dt>Last telemetry</dt><dd>{{ selected.lastTelemetryAt ? (selected.lastTelemetryAt | date:'HH:mm:ss') : 'Not sent yet' }}</dd></div>
-              <div><dt>Endpoint</dt><dd>{{ selected.transport === 'preview' ? 'Local' : selected.hostname }}{{ selected.transport === 'wagoPlc' ? ':' + selected.mqttPort + (selected.mqttUseTls ? ' · TLS' : ' · TCP') : '' }}</dd></div>
-              <div><dt>Credential</dt><dd>{{ selected.transport === 'preview' ? 'Not required' : (selected.transport === 'wagoPlc' ? (selected.mqttUsername ? (selected.hasMqttPassword ? 'Username + password' : 'Username only') : 'Anonymous') : (selected.hasActivationKey ? 'Configured' : 'Missing')) }}</dd></div>
+              <div><dt>Endpoint</dt><dd>{{ targetAddress(selected) }}{{ selected.transport === 'wagoPlc' ? (selected.mqttUseTls ? ' · TLS' : ' · TCP') : '' }}</dd></div>
+              <div><dt>Credential</dt><dd>{{ selected.transport === 'wagoPlc' ? (selected.mqttUsername ? (selected.hasMqttPassword ? 'Username + password' : 'Username only') : 'Anonymous') : (selected.hasActivationKey ? 'Configured' : 'Missing') }}</dd></div>
             </dl>
 
             <h3 class="section-title">Current tag values</h3>
@@ -168,7 +179,7 @@
     </section>
 
     <footer>
-      <span>Local preview requires no cloud account.</span>
+      <span>Devices are grouped by transport type and target address.</span>
       <span>Activation keys and MQTT passwords are stored in SQLite and never returned by the API.</span>
     </footer>
   </main>
@@ -199,7 +210,6 @@
             <label class="field">
               <span>Transport</span>
               <select name="transport" [(ngModel)]="draft.transport">
-                <option value="preview">Local preview</option>
                 <option value="wagoCloud">WAGO Cloud (Azure IoT Hub)</option>
                 <option value="wagoPlc">WAGO PLC (on-premise MQTT)</option>
               </select>
