@@ -22,7 +22,7 @@ RUN dotnet publish WagoCloudDeviceSimulator.csproj \
     --no-restore \
     /p:SkipSpaBuild=true
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-bookworm-slim AS final
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
 
 COPY --from=backend-build /out/ ./
