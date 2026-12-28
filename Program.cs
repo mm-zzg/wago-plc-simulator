@@ -1,11 +1,22 @@
 using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Hosting.WindowsServices;
 using WagoCloudDeviceSimulator.Data;
 using WagoCloudDeviceSimulator.Services;
 using WagoCloudDeviceSimulator.Transports;
 
-var builder = WebApplication.CreateBuilder(args);
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = WindowsServiceHelpers.IsWindowsService() ? AppContext.BaseDirectory : null
+});
+builder.Services.AddWindowsService(options =>
+{
+    var serviceName = builder.Configuration["WindowsService:ServiceName"];
+    if (!string.IsNullOrWhiteSpace(serviceName))
+        options.ServiceName = serviceName;
+});
 
 var connectionString = builder.Configuration.GetConnectionString("Simulator")
     ?? throw new InvalidOperationException("Connection string 'Simulator' is missing.");

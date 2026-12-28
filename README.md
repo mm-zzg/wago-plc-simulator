@@ -58,6 +58,29 @@ Pop-Location
 
 After Angular reports `https://localhost:44426`, stop that test process with `Ctrl+C` and run `dotnet run` again from the repository root. Also check that no other process is using port `44426` and that the terminal or IDE inherits Node.js on its `PATH`.
 
+## Install as a Windows service
+
+Run PowerShell as Administrator from the repository root:
+
+```powershell
+.\scripts\install-windows-service.ps1
+```
+
+The script publishes the application, copies it to `C:\Program Files\WagoCloudDeviceSimulator`, registers the `WagoCloudDeviceSimulator` Windows service, configures restart-on-failure recovery, and starts it. Open `http://localhost:5883`. The service stores its SQLite database in `C:\Program Files\WagoCloudDeviceSimulator\App_Data`.
+
+Optional parameters:
+
+```powershell
+.\scripts\install-windows-service.ps1 -Port 9090 -ListenAddress localhost -InstallDir "D:\Apps\WagoCloudDeviceSimulator" -ServiceName WagoCloudDeviceSimulator
+```
+
+Re-running the script stops and replaces the existing service while preserving `App_Data`. To remove the service:
+
+```powershell
+Stop-Service WagoCloudDeviceSimulator
+sc.exe delete WagoCloudDeviceSimulator
+```
+
 ## Run with Docker Compose
 
 Docker Engine with the Compose plugin is required. From the repository root:
