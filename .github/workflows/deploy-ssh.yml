@@ -23,8 +23,6 @@ jobs:
     permissions:
       contents: read
       packages: read
-    env:
-      REMOTE_SCRIPT: /tmp/wago-plc-simulator-deploy-${{ github.run_id }}-${{ github.run_attempt }}.sh
 
     steps:
       - name: Validate configuration
@@ -86,8 +84,8 @@ jobs:
             echo "DEPLOY_PORT=${ssh_port}"
             echo "APP_PORT=${app_port}"
             echo "CERTBOT_EMAIL=${certbot_email}"
-            echo "IMAGE_TAG=${image_tag}"
             echo "IMAGE_REF=${image_ref}"
+            echo "REMOTE_SCRIPT=/tmp/wago-plc-simulator-deploy-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.sh"
           } >> "$GITHUB_ENV"
 
           echo "Deploy target: ${ssh_user}@${domain}:${ssh_port} (certificate domain: ${domain})"

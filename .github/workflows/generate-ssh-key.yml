@@ -21,7 +21,6 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ secrets.ENVIRONMENT_ADMIN_TOKEN }}
-      KEY_DIR: ${{ runner.temp }}/ssh-key
 
     steps:
       - name: Validate configuration
@@ -51,6 +50,7 @@ jobs:
 
       - name: Generate Ed25519 key pair
         run: |
+          KEY_DIR="${RUNNER_TEMP}/ssh-key"
           rm -rf "$KEY_DIR"
           install -m 700 -d "$KEY_DIR"
           umask 077
@@ -58,11 +58,13 @@ jobs:
 
       - name: Store key pair in production environment
         run: |
+          KEY_DIR="${RUNNER_TEMP}/ssh-key"
           gh secret set SSH_PRIVATE_KEY --env production --repo "$GITHUB_REPOSITORY" < "$KEY_DIR/id_ed25519"
           gh variable set SSH_PUBLIC_KEY --env production --repo "$GITHUB_REPOSITORY" --body "$(cat "$KEY_DIR/id_ed25519.pub")"
 
       - name: Publish public key to run summary
         run: |
+          KEY_DIR="${RUNNER_TEMP}/ssh-key"
           {
             echo "### SSH deploy key generated"
             echo ""
@@ -78,4 +80,4 @@ jobs:
 
       - name: Remove generated key files
         if: always()
-        run: rm -rf "$KEY_DIR"
+        run: rm -rf "${RUNNER_TEMP}/ssh-key"
