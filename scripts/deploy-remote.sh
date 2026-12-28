@@ -30,6 +30,11 @@ ACME_WEBROOT="/var/www/certbot"
 CERT_DIR="/etc/letsencrypt/live/${DOMAIN}"
 RENEWAL_HOOK="/etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh"
 
+server_names_hash_bucket_size=64
+while [ "$server_names_hash_bucket_size" -lt $(( ${#DOMAIN} + 32 )) ]; do
+  server_names_hash_bucket_size=$((server_names_hash_bucket_size * 2))
+done
+
 DOCKER_CONFIG_DIR="$(mktemp -d)"
 chmod 700 "$DOCKER_CONFIG_DIR"
 cleanup() {
@@ -137,6 +142,8 @@ $SUDO mkdir -p /etc/nginx/conf.d "$ACME_WEBROOT" /etc/letsencrypt/renewal-hooks/
 
 echo "==> Configuring nginx for ACME validation"
 $SUDO tee "$NGINX_CONF" >/dev/null <<EOF
+server_names_hash_bucket_size ${server_names_hash_bucket_size};
+
 server {
     listen 80;
     listen [::]:80;
@@ -190,6 +197,8 @@ fi
 
 echo "==> Configuring nginx HTTPS reverse proxy for ${DOMAIN}"
 $SUDO tee "$NGINX_CONF" >/dev/null <<EOF
+server_names_hash_bucket_size ${server_names_hash_bucket_size};
+
 server {
     listen 80;
     listen [::]:80;
