@@ -107,6 +107,29 @@ docker compose down
 
 The container serves HTTP on port 8080. Use a TLS-enabled reverse proxy when exposing it beyond a trusted local environment.
 
+## Publish and deploy with GitHub Actions
+
+Workflows in `.github/workflows`:
+
+- `Publish Docker image`: builds and pushes `ghcr.io/<owner>/<repo>` on pushes to `master`, `v*` tags, and manual runs.
+- `Generate SSH deploy key`: manual workflow that generates an Ed25519 key pair and stores `SSH_PRIVATE_KEY` as a secret and `SSH_PUBLIC_KEY` as a variable in the `production` GitHub environment.
+- `Deploy to SSH server`: manual workflow that deploys a published image tag to the SSH server, configures nginx as a reverse proxy, and obtains a Let's Encrypt certificate for the same domain as `SSH_HOST`.
+
+One-time setup:
+
+1. Create the repository secret `ENVIRONMENT_ADMIN_TOKEN` (Settings → Secrets and variables → Actions). Use a fine-grained personal access token with `Administration: Read and write` and `Environments: Read and write` permissions on this repository, or a classic token with the `repo` scope. It is used only to manage the `production` environment because `GITHUB_TOKEN` cannot write secrets or variables; you can delete it after key generation.
+2. Run **Generate SSH deploy key**. Copy the public key from the run summary and append it to `~/.ssh/authorized_keys` for the deployment user on the server. Re-run with `overwrite` enabled to rotate the key pair.
+3. Configure these variables in the `production` environment (Settings → Environments → production → Environment variables):
+   - `SSH_HOST` (required): SSH hostname and HTTPS domain. It must be a DNS name pointing to the server, not an IP address; the Let's Encrypt certificate uses this exact domain.
+   - `SSH_USER` (required): SSH login user. It must be `root` or have passwordless `sudo` access.
+   - `CERTBOT_EMAIL` (required): email address for the Let's Encrypt account.
+   - `SSH_PORT` (optional, default `22`).
+   - `APP_PORT` (optional, default `8080`): loopback port on the server mapped to container port 8080. It must not be 80, 443, or `SSH_PORT`.
+   - `SSH_KNOWN_HOSTS` (optional): known_hosts entries used to pin the server host key. If omitted, the first SSH connection uses `StrictHostKeyChecking accept-new`.
+4. Make sure DNS for `SSH_HOST` resolves to the server and inbound ports 80/443 (plus the SSH port) are reachable. On first deployment the remote script installs nginx, certbot, and Docker when missing, enables their services, opens ports 80/443 in an active ufw/firewalld configuration, issues the certificate with the webroot HTTP-01 challenge, installs a renewal hook that reloads nginx, and runs the `wago-plc-simulator` container with the `wago-plc-simulator-data` volume mounted at `/app/App_Data`.
+
+Publish an image first, then run **Deploy to SSH server** and choose an `image_tag` (default `latest`). The workflow validates the configuration, uploads `scripts/deploy-remote.sh` over SSH, pulls `ghcr.io/<owner>/<repo>:<tag>` using a short-lived `GITHUB_TOKEN`, restarts the container on `127.0.0.1:${APP_PORT}`, writes `/etc/nginx/conf.d/wago-plc-simulator.conf` (HTTP-to-HTTPS redirect plus HTTPS reverse proxy), and verifies `https://${SSH_HOST}/` from the server. The database remains in the `wago-plc-simulator-data` Docker volume across redeployments.
+
 ## Configuration storage
 
 Configuration is stored in `App_Data/simulator.db` using EF Core migrations. The database contains `Devices` and `Tags` tables and is created automatically at startup. Each device row includes its cloud endpoint or MQTT broker settings. If the database is empty and a legacy `App_Data/devices.json` file exists, its devices are imported once; the JSON file is left unchanged.

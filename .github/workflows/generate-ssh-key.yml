@@ -1,0 +1,81 @@
+name: Generate SSH deploy key
+
+on:
+  workflow_dispatch:
+    inputs:
+      overwrite:
+        description: Replace existing SSH_PRIVATE_KEY and SSH_PUBLIC_KEY in the production environment
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: ssh-key-production
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.ENVIRONMENT_ADMIN_TOKEN }}
+      KEY_DIR: ${{ runner.temp }}/ssh-key
+
+    steps:
+      - name: Validate configuration
+        run: |
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::Repository secret ENVIRONMENT_ADMIN_TOKEN is not set. Add a PAT with environment administration permissions first." >&2
+            exit 1
+          fi
+
+      - name: Ensure production environment exists
+        run: |
+          if ! gh api "repos/${GITHUB_REPOSITORY}/environments/production" >/dev/null 2>&1; then
+            gh api --method PUT "repos/${GITHUB_REPOSITORY}/environments/production" >/dev/null
+          fi
+
+      - name: Check existing SSH key entries
+        if: inputs.overwrite != true
+        run: |
+          secret_names="$(gh secret list --env production --repo "$GITHUB_REPOSITORY" --json name --jq '.[].name')"
+          variable_names="$(gh variable list --env production --repo "$GITHUB_REPOSITORY" --json name --jq '.[].name')"
+
+          if printf '%s\n' "$secret_names" | grep -Fxq 'SSH_PRIVATE_KEY' || \
+             printf '%s\n' "$variable_names" | grep -Fxq 'SSH_PUBLIC_KEY'; then
+            echo "::error::SSH_PRIVATE_KEY or SSH_PUBLIC_KEY already exists in the production environment. Re-run with overwrite=true to replace the key pair." >&2
+            exit 1
+          fi
+
+      - name: Generate Ed25519 key pair
+        run: |
+          rm -rf "$KEY_DIR"
+          install -m 700 -d "$KEY_DIR"
+          umask 077
+          ssh-keygen -q -t ed25519 -N "" -C "wago-plc-simulator-deploy" -f "$KEY_DIR/id_ed25519"
+
+      - name: Store key pair in production environment
+        run: |
+          gh secret set SSH_PRIVATE_KEY --env production --repo "$GITHUB_REPOSITORY" < "$KEY_DIR/id_ed25519"
+          gh variable set SSH_PUBLIC_KEY --env production --repo "$GITHUB_REPOSITORY" --body "$(cat "$KEY_DIR/id_ed25519.pub")"
+
+      - name: Publish public key to run summary
+        run: |
+          {
+            echo "### SSH deploy key generated"
+            echo ""
+            echo "- Private key: environment secret \`SSH_PRIVATE_KEY\` in \`production\`"
+            echo "- Public key: environment variable \`SSH_PUBLIC_KEY\` in \`production\`"
+            echo ""
+            echo "Append this public key to \`~/.ssh/authorized_keys\` for the deployment user on the server:"
+            echo ""
+            echo '```text'
+            cat "$KEY_DIR/id_ed25519.pub"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove generated key files
+        if: always()
+        run: rm -rf "$KEY_DIR"

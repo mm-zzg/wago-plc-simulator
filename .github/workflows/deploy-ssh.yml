@@ -1,0 +1,171 @@
+name: Deploy to SSH server
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: Container image tag to deploy from GHCR
+        required: true
+        default: latest
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    env:
+      REMOTE_SCRIPT: /tmp/wago-plc-simulator-deploy-${{ github.run_id }}-${{ github.run_attempt }}.sh
+
+    steps:
+      - name: Validate configuration
+        env:
+          RAW_SSH_HOST: ${{ vars.SSH_HOST }}
+          RAW_SSH_USER: ${{ vars.SSH_USER }}
+          RAW_SSH_PORT: ${{ vars.SSH_PORT }}
+          RAW_APP_PORT: ${{ vars.APP_PORT }}
+          RAW_CERTBOT_EMAIL: ${{ vars.CERTBOT_EMAIL }}
+          RAW_IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            echo "::error::$1" >&2
+            exit 1
+          }
+
+          domain="$(printf '%s' "${RAW_SSH_HOST:-}" | tr '[:upper:]' '[:lower:]')"
+          domain_re='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+          [ -n "$domain" ] || fail "Environment variable SSH_HOST is not set."
+          [ "${#domain}" -le 253 ] || fail "SSH_HOST is too long."
+          [[ "$domain" =~ $domain_re ]] || fail "SSH_HOST must be a DNS domain name such as simulator.example.com (no scheme, port, or path)."
+          tld="${domain##*.}"
+          [[ "$tld" =~ ^[0-9]+$ ]] && fail "SSH_HOST must be a DNS domain name, not an IP address."
+
+          ssh_user="${RAW_SSH_USER:-}"
+          [ -n "$ssh_user" ] || fail "Environment variable SSH_USER is not set."
+          user_re='^[A-Za-z_][A-Za-z0-9._-]*$'
+          [[ "$ssh_user" =~ $user_re ]] || fail "SSH_USER contains unsupported characters."
+
+          ssh_port="${RAW_SSH_PORT:-22}"
+          port_re='^[1-9][0-9]{0,4}$'
+          [[ "$ssh_port" =~ $port_re ]] && (( ssh_port >= 1 && ssh_port <= 65535 )) || fail "SSH_PORT must be a port number between 1 and 65535."
+          if [ "$ssh_port" -eq 80 ] || [ "$ssh_port" -eq 443 ]; then
+            fail "SSH_PORT must not be 80 or 443; nginx uses those ports."
+          fi
+
+          app_port="${RAW_APP_PORT:-8080}"
+          [[ "$app_port" =~ $port_re ]] && (( app_port >= 1 && app_port <= 65535 )) || fail "APP_PORT must be a port number between 1 and 65535."
+          if [ "$app_port" -eq 80 ] || [ "$app_port" -eq 443 ] || [ "$app_port" -eq "$ssh_port" ]; then
+            fail "APP_PORT must not conflict with ports 80, 443, or SSH_PORT."
+          fi
+
+          certbot_email="${RAW_CERTBOT_EMAIL:-}"
+          [ -n "$certbot_email" ] || fail "Environment variable CERTBOT_EMAIL is not set."
+          email_re='^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+          [[ "$certbot_email" =~ $email_re ]] || fail "CERTBOT_EMAIL must be a valid email address."
+
+          image_tag="${RAW_IMAGE_TAG:-latest}"
+          tag_re='^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$'
+          [[ "$image_tag" =~ $tag_re ]] || fail "image_tag must be a valid container image tag."
+
+          image_ref="ghcr.io/${GITHUB_REPOSITORY,,}:${image_tag}"
+
+          {
+            echo "DEPLOY_DOMAIN=${domain}"
+            echo "DEPLOY_USER=${ssh_user}"
+            echo "DEPLOY_PORT=${ssh_port}"
+            echo "APP_PORT=${app_port}"
+            echo "CERTBOT_EMAIL=${certbot_email}"
+            echo "IMAGE_TAG=${image_tag}"
+            echo "IMAGE_REF=${image_ref}"
+          } >> "$GITHUB_ENV"
+
+          echo "Deploy target: ${ssh_user}@${domain}:${ssh_port} (certificate domain: ${domain})"
+          echo "Image: ${image_ref}"
+
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ vars.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SSH_PRIVATE_KEY:-}" ]; then
+            echo "::error::Environment secret SSH_PRIVATE_KEY is not set. Run the Generate SSH deploy key workflow first." >&2
+            exit 1
+          fi
+
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+
+          if ! grep -q '^-----BEGIN OPENSSH PRIVATE KEY-----$' "$HOME/.ssh/deploy_key"; then
+            echo "::error::SSH_PRIVATE_KEY is not an OpenSSH private key." >&2
+            exit 1
+          fi
+
+          if [ -n "${SSH_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+            host_key_checking="yes"
+          else
+            rm -f "$HOME/.ssh/known_hosts"
+            host_key_checking="accept-new"
+          fi
+          chmod 600 "$HOME/.ssh/known_hosts" 2>/dev/null || true
+
+          cat > "$HOME/.ssh/config" <<EOF
+          Host deploy-target
+            HostName ${DEPLOY_DOMAIN}
+            User ${DEPLOY_USER}
+            Port ${DEPLOY_PORT}
+            IdentityFile ${HOME}/.ssh/deploy_key
+            IdentitiesOnly yes
+            UserKnownHostsFile ${HOME}/.ssh/known_hosts
+            StrictHostKeyChecking ${host_key_checking}
+            BatchMode yes
+            ConnectTimeout 20
+            ServerAliveInterval 15
+            ServerAliveCountMax 3
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+
+          ssh -G deploy-target >/dev/null
+
+      - name: Upload deployment script
+        run: scp -q scripts/deploy-remote.sh "deploy-target:${REMOTE_SCRIPT}"
+
+      - name: Deploy application over SSH
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${GHCR_TOKEN:-}" ]; then
+            echo "::error::GITHUB_TOKEN is empty." >&2
+            exit 1
+          fi
+          if ! printf '%s' "$GHCR_USER" | grep -Eq '^[A-Za-z0-9-]+$'; then
+            echo "::error::Unexpected GitHub actor value." >&2
+            exit 1
+          fi
+
+          printf '%s' "$GHCR_TOKEN" | ssh deploy-target \
+            "env DOMAIN='${DEPLOY_DOMAIN}' IMAGE='${IMAGE_REF}' APP_PORT='${APP_PORT}' CERTBOT_EMAIL='${CERTBOT_EMAIL}' GHCR_USER='${GHCR_USER}' bash '${REMOTE_SCRIPT}'"
+
+      - name: Remove remote deployment script
+        if: always()
+        run: ssh deploy-target "rm -f '${REMOTE_SCRIPT}'" >/dev/null 2>&1 || true
