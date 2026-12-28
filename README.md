@@ -112,14 +112,14 @@ The container serves HTTP on port 8080. Use a TLS-enabled reverse proxy when exp
 Workflows in `.github/workflows`:
 
 - `Publish Docker image`: builds and pushes `ghcr.io/<owner>/<repo>` on pushes to `master`, `v*` tags, and manual runs.
-- `Generate SSH deploy key`: manual workflow that generates an Ed25519 key pair and stores `SSH_PRIVATE_KEY` as a secret and `SSH_PUBLIC_KEY` as a variable in the `production` GitHub environment.
+- `Generate SSH deploy key`: manual workflow that generates an Ed25519 key pair and stores `SSH_PRIVATE_KEY` as a repository secret and `SSH_PUBLIC_KEY` as a repository variable.
 - `Deploy to SSH server`: manual workflow that deploys a published image tag to the SSH server, configures nginx as a reverse proxy, and obtains a Let's Encrypt certificate for the same domain as `SSH_HOST`.
 
 One-time setup:
 
-1. Create the repository secret `ENVIRONMENT_ADMIN_TOKEN` (Settings → Secrets and variables → Actions). Use a fine-grained personal access token with `Administration: Read and write` and `Environments: Read and write` permissions on this repository, or a classic token with the `repo` scope. It is used only to manage the `production` environment because `GITHUB_TOKEN` cannot write secrets or variables; you can delete it after key generation.
+1. Create the repository secret `ENVIRONMENT_ADMIN_TOKEN` (Settings → Secrets and variables → Actions). Use a fine-grained personal access token scoped to this repository with `Secrets: Read and write` and `Variables: Read and write` repository permissions (or a classic token with the `repo` scope). The token is used only to manage repository secrets and variables because `GITHUB_TOKEN` cannot write them; you can delete it after key generation.
 2. Run **Generate SSH deploy key**. Copy the public key from the run summary and append it to `~/.ssh/authorized_keys` for the deployment user on the server. Re-run with `overwrite` enabled to rotate the key pair.
-3. Configure these variables in the `production` environment (Settings → Environments → production → Environment variables):
+3. Configure these repository variables (Settings → Secrets and variables → Actions → Variables):
    - `SSH_HOST` (required): SSH hostname and HTTPS domain. It must be a DNS name pointing to the server, not an IP address; the Let's Encrypt certificate uses this exact domain.
    - `SSH_USER` (required): SSH login user. It must be `root` or have passwordless `sudo` access.
    - `CERTBOT_EMAIL` (required): email address for the Let's Encrypt account.

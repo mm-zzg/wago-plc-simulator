@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       overwrite:
-        description: Replace existing SSH_PRIVATE_KEY and SSH_PUBLIC_KEY in the production environment
+        description: Replace existing SSH_PRIVATE_KEY and SSH_PUBLIC_KEY repository secret and variable
         required: false
         default: false
         type: boolean
@@ -12,7 +12,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: ssh-key-production
+  group: ssh-key-repository
   cancel-in-progress: false
 
 jobs:
@@ -26,25 +26,19 @@ jobs:
       - name: Validate configuration
         run: |
           if [ -z "${GH_TOKEN:-}" ]; then
-            echo "::error::Repository secret ENVIRONMENT_ADMIN_TOKEN is not set. Add a PAT with environment administration permissions first." >&2
+            echo "::error::Repository secret ENVIRONMENT_ADMIN_TOKEN is not set. Add a fine-grained PAT with Secrets and Variables read/write permissions first." >&2
             exit 1
-          fi
-
-      - name: Ensure production environment exists
-        run: |
-          if ! gh api "repos/${GITHUB_REPOSITORY}/environments/production" >/dev/null 2>&1; then
-            gh api --method PUT "repos/${GITHUB_REPOSITORY}/environments/production" >/dev/null
           fi
 
       - name: Check existing SSH key entries
         if: inputs.overwrite != true
         run: |
-          secret_names="$(gh secret list --env production --repo "$GITHUB_REPOSITORY" --json name --jq '.[].name')"
-          variable_names="$(gh variable list --env production --repo "$GITHUB_REPOSITORY" --json name --jq '.[].name')"
+          secret_names="$(gh secret list --repo "$GITHUB_REPOSITORY" --json name --jq '.[].name')"
+          variable_names="$(gh variable list --repo "$GITHUB_REPOSITORY" --json name --jq '.[].name')"
 
           if printf '%s\n' "$secret_names" | grep -Fxq 'SSH_PRIVATE_KEY' || \
              printf '%s\n' "$variable_names" | grep -Fxq 'SSH_PUBLIC_KEY'; then
-            echo "::error::SSH_PRIVATE_KEY or SSH_PUBLIC_KEY already exists in the production environment. Re-run with overwrite=true to replace the key pair." >&2
+            echo "::error::SSH_PRIVATE_KEY or SSH_PUBLIC_KEY already exists in this repository. Re-run with overwrite=true to replace the key pair." >&2
             exit 1
           fi
 
@@ -56,11 +50,11 @@ jobs:
           umask 077
           ssh-keygen -q -t ed25519 -N "" -C "wago-plc-simulator-deploy" -f "$KEY_DIR/id_ed25519"
 
-      - name: Store key pair in production environment
+      - name: Store key pair in repository
         run: |
           KEY_DIR="${RUNNER_TEMP}/ssh-key"
-          gh secret set SSH_PRIVATE_KEY --env production --repo "$GITHUB_REPOSITORY" < "$KEY_DIR/id_ed25519"
-          gh variable set SSH_PUBLIC_KEY --env production --repo "$GITHUB_REPOSITORY" --body "$(cat "$KEY_DIR/id_ed25519.pub")"
+          gh secret set SSH_PRIVATE_KEY --repo "$GITHUB_REPOSITORY" < "$KEY_DIR/id_ed25519"
+          gh variable set SSH_PUBLIC_KEY --repo "$GITHUB_REPOSITORY" --body "$(cat "$KEY_DIR/id_ed25519.pub")"
 
       - name: Publish public key to run summary
         run: |
@@ -68,8 +62,8 @@ jobs:
           {
             echo "### SSH deploy key generated"
             echo ""
-            echo "- Private key: environment secret \`SSH_PRIVATE_KEY\` in \`production\`"
-            echo "- Public key: environment variable \`SSH_PUBLIC_KEY\` in \`production\`"
+            echo "- Private key: repository secret \`SSH_PRIVATE_KEY\`"
+            echo "- Public key: repository variable \`SSH_PUBLIC_KEY\`"
             echo ""
             echo "Append this public key to \`~/.ssh/authorized_keys\` for the deployment user on the server:"
             echo ""

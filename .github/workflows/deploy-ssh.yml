@@ -12,13 +12,12 @@ on:
 permissions: {}
 
 concurrency:
-  group: deploy-production
+  group: deploy-repository
   cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment: production
     timeout-minutes: 30
     permissions:
       contents: read
@@ -43,14 +42,14 @@ jobs:
 
           domain="$(printf '%s' "${RAW_SSH_HOST:-}" | tr '[:upper:]' '[:lower:]')"
           domain_re='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
-          [ -n "$domain" ] || fail "Environment variable SSH_HOST is not set."
+          [ -n "$domain" ] || fail "Repository variable SSH_HOST is not set."
           [ "${#domain}" -le 253 ] || fail "SSH_HOST is too long."
           [[ "$domain" =~ $domain_re ]] || fail "SSH_HOST must be a DNS domain name such as simulator.example.com (no scheme, port, or path)."
           tld="${domain##*.}"
           [[ "$tld" =~ ^[0-9]+$ ]] && fail "SSH_HOST must be a DNS domain name, not an IP address."
 
           ssh_user="${RAW_SSH_USER:-}"
-          [ -n "$ssh_user" ] || fail "Environment variable SSH_USER is not set."
+          [ -n "$ssh_user" ] || fail "Repository variable SSH_USER is not set."
           user_re='^[A-Za-z_][A-Za-z0-9._-]*$'
           [[ "$ssh_user" =~ $user_re ]] || fail "SSH_USER contains unsupported characters."
 
@@ -68,7 +67,7 @@ jobs:
           fi
 
           certbot_email="${RAW_CERTBOT_EMAIL:-}"
-          [ -n "$certbot_email" ] || fail "Environment variable CERTBOT_EMAIL is not set."
+          [ -n "$certbot_email" ] || fail "Repository variable CERTBOT_EMAIL is not set."
           email_re='^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
           [[ "$certbot_email" =~ $email_re ]] || fail "CERTBOT_EMAIL must be a valid email address."
 
@@ -102,7 +101,7 @@ jobs:
           set -euo pipefail
 
           if [ -z "${SSH_PRIVATE_KEY:-}" ]; then
-            echo "::error::Environment secret SSH_PRIVATE_KEY is not set. Run the Generate SSH deploy key workflow first." >&2
+            echo "::error::Repository secret SSH_PRIVATE_KEY is not set. Run the Generate SSH deploy key workflow first." >&2
             exit 1
           fi
 
