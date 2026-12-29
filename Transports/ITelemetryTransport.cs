@@ -4,7 +4,10 @@ namespace WagoCloudDeviceSimulator.Transports;
 
 public interface ITelemetryTransport : IAsyncDisposable
 {
-    Task ConnectAsync(DeviceDefinition device, CancellationToken cancellationToken);
+    Task ConnectAsync(
+        DeviceDefinition device,
+        ServerNodeDefinition node,
+        CancellationToken cancellationToken);
 
     Task PublishAsync(
         DeviceDefinition device,

@@ -17,7 +17,7 @@ public sealed class ApiExceptionMiddleware(RequestDelegate next)
         }
         catch (KeyNotFoundException exception)
         {
-            await WriteProblemAsync(context, StatusCodes.Status404NotFound, "Device not found", exception.Message);
+            await WriteProblemAsync(context, StatusCodes.Status404NotFound, "Not found", exception.Message);
         }
     }
 

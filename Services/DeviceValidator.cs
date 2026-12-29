@@ -6,7 +6,11 @@ namespace WagoCloudDeviceSimulator.Services;
 
 public static partial class DeviceValidator
 {
-    public static void Validate(DeviceDefinition device, bool requireActivationKey = false)
+    public static void Validate(
+        DeviceDefinition device,
+        ServerNodeDefinition node,
+        bool requireCredentials = false,
+        bool loadingStoredDevice = false)
     {
         var errors = new List<string>();
 
@@ -16,8 +20,8 @@ public static partial class DeviceValidator
         if (device.TelemetryIntervalMs is < 500 or > 300000)
             errors.Add("Telemetry interval must be between 500 and 300000 milliseconds.");
 
-        if (!Enum.IsDefined(device.Transport))
-            errors.Add("Select a supported transport type.");
+        if (!Enum.IsDefined(node.Transport))
+            errors.Add("Select a supported server node transport type.");
 
         if (device.CollectionId is < 0 or > 255)
             errors.Add("Collection ID must be between 0 and 255.");
@@ -26,34 +30,27 @@ public static partial class DeviceValidator
             !CollectionNameRegex().IsMatch(device.CollectionName))
             errors.Add("Collection name must not contain /, \\, # or ?.");
 
-        if (device.Transport == DeviceTransport.WagoCloud)
+        if (node.Transport == DeviceTransport.WagoCloud)
         {
-            if (string.IsNullOrWhiteSpace(device.Hostname) ||
-                Uri.CheckHostName(device.Hostname) == UriHostNameType.Unknown)
-                errors.Add("A valid IoT Hub hostname is required for WAGO Cloud devices.");
-
             if (string.IsNullOrWhiteSpace(device.CloudDeviceId))
                 errors.Add("Cloud device ID is required for WAGO Cloud devices.");
 
-            if (requireActivationKey && string.IsNullOrWhiteSpace(device.ActivationKey))
+            if (requireCredentials && string.IsNullOrWhiteSpace(device.ActivationKey))
                 errors.Add("Activation key is required to start a WAGO Cloud device.");
         }
 
-        if (device.Transport == DeviceTransport.WagoPlc)
+        if (node.Transport.IsMqttBroker())
         {
-            if (string.IsNullOrWhiteSpace(device.Hostname) ||
-                Uri.CheckHostName(device.Hostname) == UriHostNameType.Unknown)
-                errors.Add("A valid MQTT broker hostname or IP address is required.");
+            if (!loadingStoredDevice && device.Name?.IndexOfAny(['/', '+', '#', '\0']) >= 0)
+                errors.Add("WAGO PLC device names cannot contain /, +, # or a null character.");
 
-            if (string.IsNullOrWhiteSpace(device.CloudDeviceId) ||
-                device.CloudDeviceId.IndexOfAny(['/', '+', '#']) >= 0)
-                errors.Add("An MQTT client ID is required and cannot contain /, + or #.");
+            if (node.Transport == DeviceTransport.WagoPlcSaas && string.IsNullOrWhiteSpace(node.TenantId))
+                errors.Add("Tenant ID is required for WAGO PLC (SaaS) nodes.");
 
-            if (device.MqttPort is < 1 or > 65535)
-                errors.Add("MQTT broker port must be between 1 and 65535.");
-
-            if (device.MqttUsername.Length > 256)
-                errors.Add("MQTT username cannot exceed 256 characters.");
+            if (requireCredentials && string.IsNullOrWhiteSpace(device.MqttPassword))
+                errors.Add(node.Transport == DeviceTransport.WagoPlcSaas
+                    ? "An MQTT password is required for WAGO PLC (SaaS) devices."
+                    : "An MQTT password is required for WAGO PLC devices.");
 
             if (device.MqttPassword.Length > 512)
                 errors.Add("MQTT password cannot exceed 512 characters.");

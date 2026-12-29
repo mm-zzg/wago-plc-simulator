@@ -4,10 +4,10 @@ namespace WagoCloudDeviceSimulator.Transports;
 
 public class TelemetryTransportFactory
 {
-    public virtual ITelemetryTransport Create(DeviceDefinition device) => device.Transport switch
+    public virtual ITelemetryTransport Create(ServerNodeDefinition node) => node.Transport switch
     {
         DeviceTransport.WagoCloud => new WagoCloudTelemetryTransport(),
-        DeviceTransport.WagoPlc => new WagoPlcTelemetryTransport(),
-        _ => throw new ArgumentOutOfRangeException(nameof(device), device.Transport, "Unknown transport")
+        DeviceTransport.WagoPlc or DeviceTransport.WagoPlcSaas => new WagoPlcTelemetryTransport(),
+        _ => throw new ArgumentOutOfRangeException(nameof(node), node.Transport, "Unknown transport")
     };
 }

@@ -12,7 +12,10 @@ public sealed class WagoCloudTelemetryTransport : ITelemetryTransport
     private DeviceClient? _client;
     private string? _protocolVersion;
 
-    public async Task ConnectAsync(DeviceDefinition device, CancellationToken cancellationToken)
+    public async Task ConnectAsync(
+        DeviceDefinition device,
+        ServerNodeDefinition node,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(device.ActivationKey))
             throw new InvalidOperationException("Activation key is missing. Edit the device and enter its WAGO Cloud activation key.");
@@ -21,7 +24,7 @@ public sealed class WagoCloudTelemetryTransport : ITelemetryTransport
             device.CloudDeviceId,
             device.ActivationKey);
 
-        _client = DeviceClient.Create(device.Hostname, authentication, TransportType.Mqtt);
+        _client = DeviceClient.Create(node.Hostname, authentication, TransportType.Mqtt);
         await _client.SetReceiveMessageHandlerAsync(ReceiveMessageAsync, null, cancellationToken);
         await _client.OpenAsync(cancellationToken);
         await SendAsync("DeviceHello", WagoProtocolMessages.DeviceHello(), cancellationToken);

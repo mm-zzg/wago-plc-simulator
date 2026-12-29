@@ -1,4 +1,4 @@
-export type DeviceTransport = 'wagoCloud' | 'wagoPlc';
+export type DeviceTransport = 'wagoCloud' | 'wagoPlc' | 'wagoPlcSaas';
 export type DeviceStatus = 'stopped' | 'connecting' | 'running' | 'faulted';
 export type SignalKind = 'sine' | 'randomWalk' | 'counter' | 'constant' | 'toggle';
 export type TagValueType = 'real' | 'dword' | 'bool' | 'string';
@@ -15,16 +15,29 @@ export interface TagDefinition {
   textValue: string;
 }
 
-export interface UpsertDeviceRequest {
-  name: string;
+export interface UpsertServerNodeRequest {
   transport: DeviceTransport;
   hostname: string;
+  mqttPort: number;
+  mqttUseTls: boolean;
+  tenantId: string;
+}
+
+export interface ServerNodeDto {
+  id: string;
+  transport: DeviceTransport;
+  hostname: string;
+  mqttPort: number;
+  mqttUseTls: boolean;
+  tenantId: string;
+}
+
+export interface UpsertDeviceRequest {
+  nodeId: string;
+  name: string;
   cloudDeviceId: string;
   activationKey: string;
-  mqttPort: number;
-  mqttUsername: string;
   mqttPassword: string;
-  mqttUseTls: boolean;
   telemetryIntervalMs: number;
   collectionId: number;
   collectionName: string;
@@ -70,17 +83,23 @@ export function defaultTags(): TagDefinition[] {
   ];
 }
 
-export function emptyDevice(): UpsertDeviceRequest {
+export function emptyNode(): UpsertServerNodeRequest {
   return {
-    name: '',
     transport: 'wagoCloud',
     hostname: 'wagocloud.azure-devices.net',
+    mqttPort: 1883,
+    mqttUseTls: false,
+    tenantId: ''
+  };
+}
+
+export function emptyDevice(nodeId: string): UpsertDeviceRequest {
+  return {
+    nodeId,
+    name: '',
     cloudDeviceId: '',
     activationKey: '',
-    mqttPort: 1883,
-    mqttUsername: '',
     mqttPassword: '',
-    mqttUseTls: false,
     telemetryIntervalMs: 5000,
     collectionId: 0,
     collectionName: 'ProcessData',

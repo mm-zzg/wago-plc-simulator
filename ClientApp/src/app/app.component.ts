@@ -6,14 +6,20 @@ import { DeviceApiService } from './services/device-api.service';
 import {
   DeviceDto,
   DeviceTransport,
+  ServerNodeDto,
   TagDefinition,
   TelemetrySample,
   UpsertDeviceRequest,
-  emptyDevice
+  UpsertServerNodeRequest,
+  emptyDevice,
+  emptyNode
 } from './services/device.models';
+
+type NodeLike = Pick<ServerNodeDto, 'transport' | 'hostname' | 'mqttPort' | 'mqttUseTls'>;
 
 export interface DeviceGroup {
   key: string;
+  node: ServerNodeDto;
   transport: DeviceTransport;
   transportLabel: string;
   serverType: string;
@@ -35,14 +41,19 @@ export class AppComponent implements OnInit, OnDestroy {
   private readonly changes = inject(ChangeDetectorRef);
   private polling?: Subscription;
 
+  nodes: ServerNodeDto[] = [];
   devices: DeviceDto[] = [];
   collapsedGroups = new Set<string>();
   history: TelemetrySample[] = [];
   selectedId: string | null = null;
   editor: UpsertDeviceRequest | null = null;
+  editorNode: ServerNodeDto | null = null;
   editingId: string | null = null;
   editorHasActivationKey = false;
   editorHasMqttPassword = false;
+  nodeEditor: UpsertServerNodeRequest | null = null;
+  editingNodeId: string | null = null;
+  nodeEditorError = '';
   busy = false;
   error = '';
   editorError = '';
@@ -66,44 +77,81 @@ export class AppComponent implements OnInit, OnDestroy {
     return this.devices.find(device => device.id === this.selectedId);
   }
 
+  get selectedNode(): ServerNodeDto | undefined {
+    return this.selectedDevice ? this.nodeForDevice(this.selectedDevice) : undefined;
+  }
+
   get deviceGroups(): DeviceGroup[] {
-    const groups = new Map<string, DeviceGroup>();
+    const devicesByNode = new Map<string, DeviceDto[]>();
     for (const device of this.devices) {
-      const targetAddress = this.targetAddress(device);
-      const securityLabel = device.transport === 'wagoPlc' ? (device.mqttUseTls ? 'TLS' : 'TCP') : '';
-      const key = `${device.transport}|${targetAddress.toLowerCase()}|${securityLabel.toLowerCase() || 'default'}`;
-      let group = groups.get(key);
-      if (!group) {
-        group = {
-          key,
-          transport: device.transport,
-          transportLabel: this.transportLabel(device.transport),
-          serverType: this.serverTypeLabel(device.transport),
-          targetAddress,
-          securityLabel,
-          endpointLabel: securityLabel ? `${targetAddress} · ${securityLabel}` : targetAddress,
-          devices: []
-        };
-        groups.set(key, group);
-      }
-      group.devices.push(device);
+      const nodeDevices = devicesByNode.get(device.nodeId) ?? [];
+      nodeDevices.push(device);
+      devicesByNode.set(device.nodeId, nodeDevices);
     }
-    return [...groups.values()].sort((a, b) =>
+
+    return this.nodes.map(node => {
+      const targetAddress = this.nodeTargetAddress(node);
+      const securityLabel = this.nodeSecurityLabel(node);
+      return {
+        key: node.id,
+        node,
+        transport: node.transport,
+        transportLabel: this.transportLabel(node.transport),
+        serverType: this.serverTypeLabel(node.transport),
+        targetAddress,
+        securityLabel,
+        endpointLabel: securityLabel ? `${targetAddress} · ${securityLabel}` : targetAddress,
+        devices: devicesByNode.get(node.id) ?? []
+      };
+    }).sort((a, b) =>
       a.transportLabel.localeCompare(b.transportLabel) ||
       a.targetAddress.localeCompare(b.targetAddress, undefined, { sensitivity: 'base' }) ||
       a.securityLabel.localeCompare(b.securityLabel));
   }
 
-  targetAddress(device: DeviceDto): string {
-    return device.transport === 'wagoPlc' ? `${device.hostname}:${device.mqttPort}` : device.hostname;
+  isMqttTransport(transport: DeviceTransport): boolean {
+    return transport === 'wagoPlc' || transport === 'wagoPlcSaas';
+  }
+
+  nodeTargetAddress(node: Pick<NodeLike, 'transport' | 'hostname' | 'mqttPort'>): string {
+    return this.isMqttTransport(node.transport) ? `${node.hostname}:${node.mqttPort}` : node.hostname;
+  }
+
+  nodeSecurityLabel(node: Pick<NodeLike, 'transport' | 'mqttUseTls'>): string {
+    return this.isMqttTransport(node.transport) ? (node.mqttUseTls ? 'TLS' : 'TCP') : '';
+  }
+
+  endpointLabel(node: NodeLike): string {
+    const address = this.nodeTargetAddress(node);
+    const security = this.nodeSecurityLabel(node);
+    return security ? `${address} · ${security}` : address;
   }
 
   transportLabel(transport: DeviceTransport): string {
+    if (transport === 'wagoPlcSaas') return 'WAGO PLC (SaaS)';
     return transport === 'wagoPlc' ? 'WAGO PLC' : 'WAGO Cloud';
   }
 
   serverTypeLabel(transport: DeviceTransport): string {
-    return transport === 'wagoPlc' ? 'MQTT broker' : 'IoT Hub';
+    return this.isMqttTransport(transport) ? 'MQTT broker' : 'IoT Hub';
+  }
+
+  protocolLabel(transport: DeviceTransport): string {
+    if (transport === 'wagoPlcSaas') return 'WAGO PLC (SaaS) · WAGO Protocol';
+    return transport === 'wagoPlc' ? 'WAGO PLC · WAGO Protocol' : 'WAGO Cloud';
+  }
+
+  nodeForDevice(device: DeviceDto): ServerNodeDto | undefined {
+    return this.nodes.find(node => node.id === device.nodeId);
+  }
+
+  credentialLabel(device: DeviceDto): string {
+    const node = this.nodeForDevice(device);
+    if (!node) return '—';
+    if (this.isMqttTransport(node.transport)) {
+      return device.hasMqttPassword ? 'Device name + password' : 'Password missing';
+    }
+    return device.hasActivationKey ? 'Configured' : 'Missing';
   }
 
   toggleGroup(key: string): void {
@@ -133,16 +181,19 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   refresh(silent = false): void {
-    this.api.list().subscribe({
-      next: devices => {
+    forkJoin({ nodes: this.api.listNodes(), devices: this.api.list() }).subscribe({
+      next: ({ nodes, devices }) => {
+        this.nodes = nodes;
         this.devices = devices;
-        if (!this.selectedId && devices.length > 0) {
-          this.selectedId = devices[0].id;
-          this.loadHistory(devices[0].id);
-        }
-        if (this.selectedId && !devices.some(device => device.id === this.selectedId)) {
-          this.selectedId = devices[0]?.id ?? null;
-          this.history = [];
+        const selectedExists = this.selectedId !== null &&
+          devices.some(device => device.id === this.selectedId);
+        if (!selectedExists) {
+          const fallbackId = devices[0]?.id ?? null;
+          if (fallbackId !== this.selectedId) {
+            this.selectedId = fallbackId;
+            this.history = [];
+            if (fallbackId) this.loadHistory(fallbackId);
+          }
         }
         if (!silent) this.error = '';
         this.changes.detectChanges();
@@ -161,28 +212,129 @@ export class AppComponent implements OnInit, OnDestroy {
     this.loadHistory(id);
   }
 
-  openNew(): void {
+  openNewNode(): void {
+    this.editingNodeId = null;
+    this.nodeEditor = emptyNode();
+    this.nodeEditorError = '';
+  }
+
+  openEditNode(node: ServerNodeDto): void {
+    this.editingNodeId = node.id;
+    this.nodeEditor = {
+      transport: node.transport,
+      hostname: node.hostname,
+      mqttPort: node.mqttPort,
+      mqttUseTls: node.mqttUseTls,
+      tenantId: node.tenantId
+    };
+    this.nodeEditorError = '';
+  }
+
+  closeNodeEditor(): void {
+    this.nodeEditor = null;
+    this.editingNodeId = null;
+    this.nodeEditorError = '';
+  }
+
+  nodeTransportChanged(): void {
+    if (!this.nodeEditor || this.editingNodeId) return;
+    this.nodeEditor.hostname = this.nodeEditor.transport === 'wagoCloud'
+      ? 'wagocloud.azure-devices.net'
+      : '';
+    this.nodeEditor.mqttPort = 1883;
+    this.nodeEditor.mqttUseTls = false;
+    this.nodeEditor.tenantId = '';
+  }
+
+  saveNodeEditor(): void {
+    if (!this.nodeEditor) return;
+
+    this.busy = true;
+    this.nodeEditorError = '';
+    const request = this.nodeEditor;
+    const editingNodeId = this.editingNodeId;
+    const operation = editingNodeId
+      ? this.api.updateNode(editingNodeId, request)
+      : this.api.createNode(request);
+
+    operation.subscribe({
+      next: node => {
+        this.busy = false;
+        this.closeNodeEditor();
+        const label = `${this.serverTypeLabel(node.transport)} ${this.endpointLabel(node)}`;
+        this.notice = editingNodeId
+          ? `Server node ${label} updated. Its device runtimes were stopped and recreated.`
+          : `Server node ${label} created.`;
+        this.refresh();
+        this.changes.detectChanges();
+      },
+      error: error => {
+        this.busy = false;
+        this.nodeEditorError = this.errorMessage(error);
+        this.changes.detectChanges();
+      }
+    });
+  }
+
+  deleteNode(group: DeviceGroup): void {
+    const count = group.devices.length;
+    const entity = group.serverType + ' ' + group.endpointLabel;
+    const prompt = count > 0
+      ? `Delete server node ${entity} and its ${count} ${count === 1 ? 'device' : 'devices'}? Their local configurations and credentials will be removed.`
+      : `Delete server node ${entity}?`;
+    if (!confirm(prompt)) return;
+
+    this.busy = true;
+    this.error = '';
+    this.api.deleteNode(group.node.id).subscribe({
+      next: () => {
+        this.busy = false;
+        this.notice = `Server node ${entity} deleted.`;
+        if (this.editorNode?.id === group.node.id) this.closeEditor();
+        if (this.editingNodeId === group.node.id) this.closeNodeEditor();
+        if (this.selectedId && group.devices.some(device => device.id === this.selectedId)) {
+          this.selectedId = null;
+          this.history = [];
+        }
+        this.refresh();
+        this.changes.detectChanges();
+      },
+      error: error => {
+        this.busy = false;
+        this.error = this.errorMessage(error);
+        this.refresh(true);
+        this.changes.detectChanges();
+      }
+    });
+  }
+
+  openNewForNode(node: ServerNodeDto): void {
     this.editingId = null;
+    this.editorNode = node;
     this.editorHasActivationKey = false;
     this.editorHasMqttPassword = false;
-    this.editor = emptyDevice();
+    this.editor = emptyDevice(node.id);
     this.editorError = '';
   }
 
   openEdit(device: DeviceDto): void {
+    const node = this.nodeForDevice(device);
+    if (!node) {
+      this.error = 'The server node for this device is no longer available.';
+      this.refresh(true);
+      return;
+    }
+
     this.editingId = device.id;
+    this.editorNode = node;
     this.editorHasActivationKey = device.hasActivationKey;
     this.editorHasMqttPassword = device.hasMqttPassword;
     this.editor = {
+      nodeId: device.nodeId,
       name: device.name,
-      transport: device.transport,
-      hostname: device.hostname,
       cloudDeviceId: device.cloudDeviceId,
       activationKey: '',
-      mqttPort: device.mqttPort,
-      mqttUsername: device.mqttUsername,
       mqttPassword: '',
-      mqttUseTls: device.mqttUseTls,
       telemetryIntervalMs: device.telemetryIntervalMs,
       collectionId: device.collectionId,
       collectionName: device.collectionName,
@@ -195,6 +347,7 @@ export class AppComponent implements OnInit, OnDestroy {
 
   closeEditor(): void {
     this.editor = null;
+    this.editorNode = null;
     this.editingId = null;
     this.editorHasActivationKey = false;
     this.editorHasMqttPassword = false;

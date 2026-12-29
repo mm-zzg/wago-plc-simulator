@@ -20,13 +20,18 @@ public sealed class DeviceRuntime
     private IReadOnlyDictionary<string, object?> _latestValues =
         new Dictionary<string, object?>();
 
-    public DeviceRuntime(DeviceDefinition definition, TelemetryTransportFactory transportFactory)
+    public DeviceRuntime(
+        DeviceDefinition definition,
+        ServerNodeDefinition node,
+        TelemetryTransportFactory transportFactory)
     {
         Definition = definition;
+        Node = node;
         _transportFactory = transportFactory;
     }
 
     public DeviceDefinition Definition { get; }
+    public ServerNodeDefinition Node { get; }
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
@@ -71,14 +76,10 @@ public sealed class DeviceRuntime
     public DeviceDto Snapshot() => new()
     {
         Id = Definition.Id,
+        NodeId = Definition.NodeId,
         Name = Definition.Name,
-        Transport = Definition.Transport,
-        Hostname = Definition.Hostname,
         CloudDeviceId = Definition.CloudDeviceId,
         HasActivationKey = !string.IsNullOrWhiteSpace(Definition.ActivationKey),
-        MqttPort = Definition.MqttPort,
-        MqttUsername = Definition.MqttUsername,
-        MqttUseTls = Definition.MqttUseTls,
         HasMqttPassword = !string.IsNullOrWhiteSpace(Definition.MqttPassword),
         TelemetryIntervalMs = Definition.TelemetryIntervalMs,
         CollectionId = Definition.CollectionId,
@@ -111,8 +112,8 @@ public sealed class DeviceRuntime
                 try
                 {
                     _status = DeviceStatus.Connecting;
-                    await using var transport = _transportFactory.Create(Definition);
-                    await transport.ConnectAsync(Definition, cancellationToken);
+                    await using var transport = _transportFactory.Create(Node);
+                    await transport.ConnectAsync(Definition, Node, cancellationToken);
                     _status = DeviceStatus.Running;
                     _lastError = null;
                     retryAttempt = 0;

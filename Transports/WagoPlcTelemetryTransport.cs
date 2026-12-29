@@ -12,27 +12,35 @@ public sealed class WagoPlcTelemetryTransport : ITelemetryTransport
     private readonly TaskCompletionSource<string> _cloudHello =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private IMqttClient? _client;
+    private string _deviceName = string.Empty;
     private string? _cloudHelloTopic;
     private string? _protocolVersion;
 
-    public async Task ConnectAsync(DeviceDefinition device, CancellationToken cancellationToken)
+    public async Task ConnectAsync(
+        DeviceDefinition device,
+        ServerNodeDefinition node,
+        CancellationToken cancellationToken)
     {
-        var clientId = device.CloudDeviceId.Trim();
-        _cloudHelloTopic = WagoProtocolTopics.Handshake(clientId, "CloudHello");
+        if (string.IsNullOrWhiteSpace(device.MqttPassword))
+            throw new InvalidOperationException("MQTT password is missing. Edit the device and enter its MQTT password.");
+        if (node.Transport == DeviceTransport.WagoPlcSaas && string.IsNullOrWhiteSpace(node.TenantId))
+            throw new InvalidOperationException("Tenant ID is missing. Edit the server node and enter its tenant ID.");
+
+        var username = BuildMqttUsername(device, node);
+        _deviceName = device.Name.Trim();
+        _cloudHelloTopic = WagoProtocolTopics.Handshake(_deviceName, "CloudHello");
         _client = new MqttClientFactory().CreateMqttClient();
         _client.ApplicationMessageReceivedAsync += OnApplicationMessageReceivedAsync;
 
         var optionsBuilder = new MqttClientOptionsBuilder()
-            .WithTcpServer(device.Hostname, device.MqttPort)
-            .WithClientId(clientId)
+            .WithTcpServer(node.Hostname, node.MqttPort)
+            .WithClientId(Guid.NewGuid().ToString())
+            .WithCredentials(username, device.MqttPassword)
             .WithCleanSession()
             .WithProtocolVersion(MqttProtocolVersion.V311)
             .WithKeepAlivePeriod(TimeSpan.FromSeconds(30));
 
-        if (!string.IsNullOrWhiteSpace(device.MqttUsername))
-            optionsBuilder.WithCredentials(device.MqttUsername, device.MqttPassword);
-
-        if (device.MqttUseTls)
+        if (node.MqttUseTls)
             optionsBuilder.WithTlsOptions(new MqttClientTlsOptions { UseTls = true });
 
         using (var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
@@ -49,7 +57,7 @@ public sealed class WagoPlcTelemetryTransport : ITelemetryTransport
             cancellationToken);
 
         await PublishCoreAsync(
-            WagoProtocolTopics.Handshake(clientId, "DeviceHello"),
+            WagoProtocolTopics.Handshake(_deviceName, "DeviceHello"),
             WagoProtocolMessages.DeviceHello(),
             cancellationToken);
 
@@ -62,18 +70,23 @@ public sealed class WagoPlcTelemetryTransport : ITelemetryTransport
                 $"The broker selected unsupported WAGO Protocol version '{_protocolVersion}'.");
 
         await PublishCoreAsync(
-            WagoProtocolTopics.Data(clientId, _protocolVersion, "DeviceInfo"),
+            WagoProtocolTopics.Data(_deviceName, _protocolVersion, "DeviceInfo"),
             WagoProtocolMessages.DeviceInfo(device, _protocolVersion),
             cancellationToken);
         await PublishCoreAsync(
-            WagoProtocolTopics.Data(clientId, _protocolVersion, "DeviceState"),
+            WagoProtocolTopics.Data(_deviceName, _protocolVersion, "DeviceState"),
             WagoProtocolMessages.DeviceState(DateTimeOffset.UtcNow, _protocolVersion),
             cancellationToken);
         await PublishCoreAsync(
-            WagoProtocolTopics.Data(clientId, _protocolVersion, "TagConfiguration"),
+            WagoProtocolTopics.Data(_deviceName, _protocolVersion, "TagConfiguration"),
             WagoProtocolMessages.TagConfiguration(device, _protocolVersion),
             cancellationToken);
     }
+
+    public static string BuildMqttUsername(DeviceDefinition device, ServerNodeDefinition node) =>
+        node.Transport == DeviceTransport.WagoPlcSaas
+            ? $"{node.TenantId.Trim()}/{device.Name.Trim()}"
+            : device.Name.Trim();
 
     public async Task PublishAsync(
         DeviceDefinition device,
@@ -83,9 +96,8 @@ public sealed class WagoPlcTelemetryTransport : ITelemetryTransport
         if (_client is null || _protocolVersion is null)
             throw new InvalidOperationException("The MQTT transport is not connected.");
 
-        var clientId = device.CloudDeviceId.Trim();
         await PublishCoreAsync(
-            WagoProtocolTopics.Data(clientId, _protocolVersion, "TagValues"),
+            WagoProtocolTopics.Data(_deviceName, _protocolVersion, "TagValues"),
             WagoProtocolMessages.TagValues(device, sample, _protocolVersion),
             cancellationToken);
     }
@@ -136,9 +148,11 @@ public sealed class WagoPlcTelemetryTransport : ITelemetryTransport
         if (_client is null)
             throw new InvalidOperationException("The MQTT transport is not connected.");
 
+        var payload = JsonSerializer.SerializeToNode(message)!.AsObject();
+        payload["ClientId"] = _deviceName;
         var mqttMessage = new MqttApplicationMessageBuilder()
             .WithTopic(topic)
-            .WithPayload(WagoProtocolMessages.Serialize(message))
+            .WithPayload(WagoProtocolMessages.Serialize(payload))
             .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce)
             .Build();
         return _client.PublishAsync(mqttMessage, cancellationToken);

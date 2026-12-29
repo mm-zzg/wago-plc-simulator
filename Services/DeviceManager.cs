@@ -10,6 +10,7 @@ namespace WagoCloudDeviceSimulator.Services;
 public sealed class DeviceManager
 {
     private readonly ConcurrentDictionary<Guid, DeviceRuntime> _devices = new();
+    private readonly ConcurrentDictionary<Guid, ServerNodeDefinition> _nodes = new();
     private readonly ISimulatorConfigurationStore _store;
     private readonly TelemetryTransportFactory _transportFactory;
 
@@ -19,6 +20,16 @@ public sealed class DeviceManager
         _transportFactory = transportFactory;
     }
 
+    public IReadOnlyList<ServerNodeDto> GetNodes() => _nodes.Values
+        .Select(Snapshot)
+        .OrderBy(node => node.Transport)
+        .ThenBy(node => node.Hostname, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(node => node.MqttPort)
+        .ThenBy(node => node.MqttUseTls)
+        .ToArray();
+
+    public ServerNodeDto GetNode(Guid id) => Snapshot(GetRequiredNode(id));
+
     public IReadOnlyList<DeviceDto> GetAll() => _devices.Values
         .Select(runtime => runtime.Snapshot())
         .OrderBy(device => device.Name, StringComparer.OrdinalIgnoreCase)
@@ -26,15 +37,76 @@ public sealed class DeviceManager
 
     public DeviceDto Get(Guid id) => GetRequired(id).Snapshot();
 
+    public async Task<ServerNodeDto> CreateNodeAsync(
+        UpsertServerNodeRequest request,
+        CancellationToken cancellationToken)
+    {
+        var node = MapNode(request, Guid.NewGuid());
+        ServerNodeValidator.Validate(node);
+        ValidateUniqueNode(node);
+
+        if (!_nodes.TryAdd(node.Id, node))
+            throw new InvalidOperationException("Could not allocate a server node identifier.");
+
+        await SaveAsync(cancellationToken);
+        return Snapshot(node);
+    }
+
+    public async Task<ServerNodeDto> UpdateNodeAsync(
+        Guid id,
+        UpsertServerNodeRequest request,
+        CancellationToken cancellationToken)
+    {
+        var current = GetRequiredNode(id);
+        if (request.Transport != current.Transport)
+            throw new ValidationException("Server node transport cannot be changed. Delete the node and create a new one instead.");
+
+        var updated = MapNode(request, id);
+        ServerNodeValidator.Validate(updated);
+        ValidateUniqueNode(updated);
+
+        var affected = _devices.Values
+            .Where(runtime => runtime.Definition.NodeId == id)
+            .ToArray();
+        await Task.WhenAll(affected.Select(runtime => runtime.StopAsync(cancellationToken)));
+
+        _nodes[id] = updated;
+        foreach (var runtime in affected)
+        {
+            _devices[runtime.Definition.Id] =
+                new DeviceRuntime(runtime.Definition, updated, _transportFactory);
+        }
+
+        await SaveAsync(cancellationToken);
+        return Snapshot(updated);
+    }
+
+    public async Task<bool> DeleteNodeAsync(Guid id, CancellationToken cancellationToken)
+    {
+        if (!_nodes.TryRemove(id, out _))
+            return false;
+
+        var affected = _devices.Values
+            .Where(runtime => runtime.Definition.NodeId == id)
+            .ToArray();
+        foreach (var runtime in affected)
+            _devices.TryRemove(runtime.Definition.Id, out _);
+
+        await Task.WhenAll(affected.Select(runtime => runtime.StopAsync(cancellationToken)));
+        await SaveAsync(cancellationToken);
+        return true;
+    }
+
     public async Task<DeviceDto> CreateAsync(
         UpsertDeviceRequest request,
         CancellationToken cancellationToken)
     {
-        var definition = Map(request, Guid.NewGuid());
-        DeviceValidator.Validate(definition, requireActivationKey: true);
-        ValidateUnique(definition);
+        var node = GetNodeForDevice(request.NodeId);
+        var definition = Map(request, Guid.NewGuid(), node.Transport);
+        DeviceValidator.Validate(definition, node, requireCredentials: true);
+        ValidateUnique(definition, node);
 
-        var runtime = new DeviceRuntime(definition, _transportFactory);
+        var runtime = new DeviceRuntime(definition, node, _transportFactory);
         if (!_devices.TryAdd(definition.Id, runtime))
             throw new InvalidOperationException("Could not allocate a device identifier.");
 
@@ -48,18 +120,18 @@ public sealed class DeviceManager
         CancellationToken cancellationToken)
     {
         var current = GetRequired(id);
-        var definition = Map(request, id);
-        if (definition.Transport == DeviceTransport.WagoCloud && string.IsNullOrWhiteSpace(definition.ActivationKey))
+        var node = GetNodeForDevice(request.NodeId);
+        var definition = Map(request, id, node.Transport);
+        if (node.Transport == DeviceTransport.WagoCloud && string.IsNullOrWhiteSpace(definition.ActivationKey))
             definition.ActivationKey = current.Definition.ActivationKey;
-        if (definition.Transport == DeviceTransport.WagoPlc &&
-            !string.IsNullOrWhiteSpace(definition.MqttUsername) &&
-            string.IsNullOrEmpty(definition.MqttPassword))
+        if (node.Transport.IsMqttBroker() &&
+            string.IsNullOrWhiteSpace(definition.MqttPassword))
             definition.MqttPassword = current.Definition.MqttPassword;
-        DeviceValidator.Validate(definition, requireActivationKey: true);
-        ValidateUnique(definition);
+        DeviceValidator.Validate(definition, node, requireCredentials: true);
+        ValidateUnique(definition, node);
 
         await current.StopAsync(cancellationToken);
-        var replacement = new DeviceRuntime(definition, _transportFactory);
+        var replacement = new DeviceRuntime(definition, node, _transportFactory);
         _devices[id] = replacement;
         await SaveAsync(cancellationToken);
         return replacement.Snapshot();
@@ -78,7 +150,7 @@ public sealed class DeviceManager
     public async Task<DeviceDto> StartAsync(Guid id, CancellationToken cancellationToken)
     {
         var runtime = GetRequired(id);
-        DeviceValidator.Validate(runtime.Definition, requireActivationKey: true);
+        DeviceValidator.Validate(runtime.Definition, runtime.Node, requireCredentials: true);
         await runtime.StartAsync(cancellationToken);
         return runtime.Snapshot();
     }
@@ -107,15 +179,25 @@ public sealed class DeviceManager
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
-        var definitions = await _store.LoadDevicesAsync(cancellationToken);
+        var configuration = await _store.LoadAsync(cancellationToken);
 
-        foreach (var definition in definitions)
+        foreach (var node in configuration.Nodes)
         {
-            DeviceValidator.Validate(definition);
-            _devices[definition.Id] = new DeviceRuntime(definition, _transportFactory);
+            ServerNodeValidator.Validate(node);
+            _nodes[node.Id] = node;
         }
 
-        await SaveAsync(cancellationToken);
+        foreach (var definition in configuration.Devices)
+        {
+            if (!_nodes.TryGetValue(definition.NodeId, out var node))
+                throw new InvalidOperationException(
+                    $"Device '{definition.Name}' references server node '{definition.NodeId}', which does not exist.");
+
+            if (node.Transport.IsMqttBroker())
+                definition.CloudDeviceId = string.Empty;
+            DeviceValidator.Validate(definition, node, loadingStoredDevice: true);
+            _devices[definition.Id] = new DeviceRuntime(definition, node, _transportFactory);
+        }
     }
 
     public async Task ShutdownAsync(CancellationToken cancellationToken)
@@ -128,7 +210,47 @@ public sealed class DeviceManager
             ? runtime
             : throw new KeyNotFoundException($"Device '{id}' does not exist.");
 
-    private void ValidateUnique(DeviceDefinition candidate)
+    private ServerNodeDefinition GetRequiredNode(Guid id) =>
+        _nodes.TryGetValue(id, out var node)
+            ? node
+            : throw new KeyNotFoundException($"Server node '{id}' does not exist.");
+
+    private ServerNodeDefinition GetNodeForDevice(Guid nodeId)
+    {
+        if (nodeId == Guid.Empty)
+            throw new ValidationException("Select a server node for this device.");
+
+        return _nodes.TryGetValue(nodeId, out var node)
+            ? node
+            : throw new ValidationException($"Server node '{nodeId}' does not exist.");
+    }
+
+    private void ValidateUniqueNode(ServerNodeDefinition candidate)
+    {
+        var duplicate = _nodes.Values.FirstOrDefault(node =>
+            node.Id != candidate.Id &&
+            node.MatchesEndpoint(
+                candidate.Transport,
+                candidate.Hostname,
+                candidate.MqttPort,
+                candidate.MqttUseTls,
+                candidate.TenantId));
+
+        if (duplicate is null)
+            return;
+
+        throw new ValidationException(candidate.Transport switch
+        {
+            DeviceTransport.WagoCloud =>
+                $"An IoT Hub node for hostname '{candidate.Hostname}' already exists.",
+            DeviceTransport.WagoPlcSaas =>
+                $"A WAGO PLC (SaaS) node for tenant '{candidate.TenantId}' at '{candidate.Hostname}:{candidate.MqttPort}' with {(candidate.MqttUseTls ? "TLS" : "TCP")} already exists.",
+            _ =>
+                $"An MQTT broker node for '{candidate.Hostname}:{candidate.MqttPort}' with {(candidate.MqttUseTls ? "TLS" : "TCP")} already exists."
+        });
+    }
+
+    private void ValidateUnique(DeviceDefinition candidate, ServerNodeDefinition node)
     {
         var others = _devices.Values
             .Select(runtime => runtime.Definition)
@@ -138,42 +260,55 @@ public sealed class DeviceManager
         if (others.Any(device => string.Equals(device.Name, candidate.Name, StringComparison.OrdinalIgnoreCase)))
             throw new ValidationException($"A device named '{candidate.Name}' already exists.");
 
-        if (candidate.Transport == DeviceTransport.WagoCloud && others.Any(device =>
-                device.Transport == DeviceTransport.WagoCloud &&
-                string.Equals(device.Hostname, candidate.Hostname, StringComparison.OrdinalIgnoreCase) &&
+        if (node.Transport == DeviceTransport.WagoCloud && others.Any(device =>
+                device.NodeId == node.Id &&
                 string.Equals(device.CloudDeviceId, candidate.CloudDeviceId, StringComparison.OrdinalIgnoreCase)))
-            throw new ValidationException($"Cloud device ID '{candidate.CloudDeviceId}' is already assigned on hostname '{candidate.Hostname}'.");
-
-        if (candidate.Transport == DeviceTransport.WagoPlc && others.Any(device =>
-                device.Transport == DeviceTransport.WagoPlc &&
-                device.MqttPort == candidate.MqttPort &&
-                string.Equals(device.Hostname, candidate.Hostname, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(device.CloudDeviceId, candidate.CloudDeviceId, StringComparison.OrdinalIgnoreCase)))
-            throw new ValidationException($"MQTT client ID '{candidate.CloudDeviceId}' is already assigned on broker '{candidate.Hostname}:{candidate.MqttPort}'.");
+            throw new ValidationException($"Cloud device ID '{candidate.CloudDeviceId}' is already assigned on IoT Hub '{node.Hostname}'.");
     }
 
     private Task SaveAsync(CancellationToken cancellationToken) =>
-        _store.SaveDevicesAsync(
+        _store.SaveAsync(
+            _nodes.Values.Select(node => node.Clone()).ToArray(),
             _devices.Values.Select(runtime => runtime.Definition).ToArray(),
             cancellationToken);
 
-    private static DeviceDefinition Map(UpsertDeviceRequest request, Guid id) => new()
+    private static ServerNodeDto Snapshot(ServerNodeDefinition node) => new()
+    {
+        Id = node.Id,
+        Transport = node.Transport,
+        Hostname = node.Hostname,
+        MqttPort = node.MqttPort,
+        MqttUseTls = node.MqttUseTls,
+        TenantId = node.TenantId
+    };
+
+    private static ServerNodeDefinition MapNode(UpsertServerNodeRequest request, Guid id) => new()
     {
         Id = id,
-        Name = request.Name.Trim(),
         Transport = request.Transport,
         Hostname = request.Hostname.Trim(),
-        CloudDeviceId = request.CloudDeviceId.Trim(),
-        ActivationKey = request.Transport == DeviceTransport.WagoCloud
+        MqttPort = request.Transport.IsMqttBroker() ? request.MqttPort : 1883,
+        MqttUseTls = request.Transport.IsMqttBroker() && request.MqttUseTls,
+        TenantId = request.Transport == DeviceTransport.WagoPlcSaas
+            ? request.TenantId.Trim()
+            : string.Empty
+    };
+
+    private static DeviceDefinition Map(
+        UpsertDeviceRequest request,
+        Guid id,
+        DeviceTransport transport) => new()
+    {
+        Id = id,
+        NodeId = request.NodeId,
+        Name = request.Name.Trim(),
+        CloudDeviceId = transport == DeviceTransport.WagoCloud ? request.CloudDeviceId.Trim() : string.Empty,
+        ActivationKey = transport == DeviceTransport.WagoCloud
             ? request.ActivationKey.Trim()
             : string.Empty,
-        MqttPort = request.MqttPort,
-        MqttUsername = request.MqttUsername.Trim(),
-        MqttPassword = request.Transport == DeviceTransport.WagoPlc &&
-                       !string.IsNullOrWhiteSpace(request.MqttUsername)
+        MqttPassword = transport.IsMqttBroker()
             ? request.MqttPassword
             : string.Empty,
-        MqttUseTls = request.MqttUseTls,
         TelemetryIntervalMs = request.TelemetryIntervalMs,
         CollectionId = request.CollectionId,
         CollectionName = request.CollectionName.Trim(),

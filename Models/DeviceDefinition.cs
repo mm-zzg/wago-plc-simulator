@@ -5,18 +5,14 @@ namespace WagoCloudDeviceSimulator.Models;
 public sealed class DeviceDefinition
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid NodeId { get; set; }
     public string Name { get; set; } = "Simulated device";
-    public DeviceTransport Transport { get; set; } = DeviceTransport.WagoCloud;
-    public string Hostname { get; set; } = "wagocloud.azure-devices.net";
     public string CloudDeviceId { get; set; } = string.Empty;
 
     [JsonIgnore]
     public string ActivationKey { get; set; } = string.Empty;
-    public int MqttPort { get; set; } = 1883;
-    public string MqttUsername { get; set; } = string.Empty;
     [JsonIgnore]
     public string MqttPassword { get; set; } = string.Empty;
-    public bool MqttUseTls { get; set; }
 
     public int TelemetryIntervalMs { get; set; } = 5000;
     public int CollectionId { get; set; }
@@ -28,15 +24,11 @@ public sealed class DeviceDefinition
     public DeviceDefinition Clone() => new()
     {
         Id = Id,
+        NodeId = NodeId,
         Name = Name,
-        Transport = Transport,
-        Hostname = Hostname,
         CloudDeviceId = CloudDeviceId,
         ActivationKey = ActivationKey,
-        MqttPort = MqttPort,
-        MqttUsername = MqttUsername,
         MqttPassword = MqttPassword,
-        MqttUseTls = MqttUseTls,
         TelemetryIntervalMs = TelemetryIntervalMs,
         CollectionId = CollectionId,
         CollectionName = CollectionName,

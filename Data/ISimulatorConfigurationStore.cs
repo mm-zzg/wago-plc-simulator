@@ -2,8 +2,18 @@ using WagoCloudDeviceSimulator.Models;
 
 namespace WagoCloudDeviceSimulator.Data;
 
+public sealed record SimulatorConfiguration(
+    IReadOnlyList<ServerNodeDefinition> Nodes,
+    IReadOnlyList<DeviceDefinition> Devices)
+{
+    public static SimulatorConfiguration Empty { get; } = new([], []);
+}
+
 public interface ISimulatorConfigurationStore
 {
-    Task<IReadOnlyList<DeviceDefinition>> LoadDevicesAsync(CancellationToken cancellationToken);
-    Task SaveDevicesAsync(IReadOnlyCollection<DeviceDefinition> devices, CancellationToken cancellationToken);
+    Task<SimulatorConfiguration> LoadAsync(CancellationToken cancellationToken);
+    Task SaveAsync(
+        IReadOnlyCollection<ServerNodeDefinition> nodes,
+        IReadOnlyCollection<DeviceDefinition> devices,
+        CancellationToken cancellationToken);
 }

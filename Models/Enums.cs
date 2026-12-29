@@ -3,7 +3,14 @@ namespace WagoCloudDeviceSimulator.Models;
 public enum DeviceTransport
 {
     WagoCloud,
-    WagoPlc
+    WagoPlc,
+    WagoPlcSaas
+}
+
+public static class DeviceTransportExtensions
+{
+    public static bool IsMqttBroker(this DeviceTransport transport) =>
+        transport is DeviceTransport.WagoPlc or DeviceTransport.WagoPlcSaas;
 }
 
 public enum DeviceStatus

@@ -46,32 +46,17 @@ namespace WagoCloudDeviceSimulator.Data.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("TEXT");
 
-                    b.Property<string>("Hostname")
-                        .IsRequired()
-                        .HasMaxLength(253)
-                        .HasColumnType("TEXT");
-
                     b.Property<string>("MqttPassword")
                         .IsRequired()
                         .HasMaxLength(512)
                         .HasColumnType("TEXT");
 
-                    b.Property<int>("MqttPort")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("INTEGER")
-                        .HasDefaultValue(1883);
-
-                    b.Property<bool>("MqttUseTls")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("MqttUsername")
-                        .IsRequired()
-                        .HasMaxLength(256)
-                        .HasColumnType("TEXT");
-
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("NodeId")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("OrderNumber")
@@ -82,6 +67,37 @@ namespace WagoCloudDeviceSimulator.Data.Migrations
                     b.Property<int>("TelemetryIntervalMs")
                         .HasColumnType("INTEGER");
 
+                    b.HasKey("Id");
+
+                    b.HasIndex("NodeId");
+
+                    b.ToTable("Devices", (string)null);
+                });
+
+            modelBuilder.Entity("WagoCloudDeviceSimulator.Models.ServerNodeDefinition", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Hostname")
+                        .IsRequired()
+                        .HasMaxLength(253)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("MqttPort")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1883);
+
+                    b.Property<bool>("MqttUseTls")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Transport")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -89,11 +105,17 @@ namespace WagoCloudDeviceSimulator.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Devices", (string)null);
+                    b.ToTable("Nodes", (string)null);
                 });
 
             modelBuilder.Entity("WagoCloudDeviceSimulator.Models.DeviceDefinition", b =>
                 {
+                    b.HasOne("WagoCloudDeviceSimulator.Models.ServerNodeDefinition", null)
+                        .WithMany()
+                        .HasForeignKey("NodeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
                     b.OwnsMany("WagoCloudDeviceSimulator.Models.TagDefinition", "Tags", b1 =>
                         {
                             b1.Property<int>("Id")

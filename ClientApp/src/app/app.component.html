@@ -45,12 +45,12 @@
       <div class="toolbar">
         <div>
           <h2>Device fleet</h2>
-          <p>Publish to WAGO Cloud or an on-premise MQTT broker using WAGO Protocol.</p>
+          <p>Manage IoT Hub and MQTT broker nodes, then add WAGO Protocol devices inside each node.</p>
         </div>
         <div class="toolbar-actions">
           <button class="button secondary" type="button" (click)="startAll()" [disabled]="busy || devices.length === 0">▶ Start all</button>
           <button class="button secondary" type="button" (click)="stopAll()" [disabled]="busy || devices.length === 0">■ Stop all</button>
-          <button class="button primary" type="button" (click)="openNew()" [disabled]="busy">＋ Add device</button>
+          <button class="button primary" type="button" (click)="openNewNode()" [disabled]="busy">＋ Add node</button>
         </div>
       </div>
 
@@ -86,7 +86,7 @@
                     class="text-button start server-action"
                     type="button"
                     (click)="startGroup(group)"
-                    [disabled]="busy"
+                    [disabled]="busy || group.devices.length === 0"
                     [title]="'Start all devices on ' + group.endpointLabel"
                     [attr.aria-label]="'Start all devices on ' + group.serverType + ' ' + group.endpointLabel"
                   >▶ Start</button>
@@ -94,22 +94,53 @@
                     class="text-button server-action"
                     type="button"
                     (click)="stopGroup(group)"
-                    [disabled]="busy"
+                    [disabled]="busy || group.devices.length === 0"
                     [title]="'Stop all devices on ' + group.endpointLabel"
                     [attr.aria-label]="'Stop all devices on ' + group.serverType + ' ' + group.endpointLabel"
                   >■ Stop</button>
                 </div>
               </header>
 
+              <div class="server-node-toolbar">
+                <button
+                  class="text-button node-add-device"
+                  type="button"
+                  (click)="openNewForNode(group.node)"
+                  [disabled]="busy"
+                  [title]="'Add a device to ' + group.serverType + ' ' + group.endpointLabel"
+                >＋ Add device</button>
+                <div class="node-toolbar-actions">
+                  <button
+                    class="text-button"
+                    type="button"
+                    (click)="openEditNode(group.node)"
+                    [disabled]="busy"
+                    [title]="'Edit ' + group.serverType + ' ' + group.endpointLabel"
+                  >Edit node</button>
+                  <button
+                    class="text-button node-delete"
+                    type="button"
+                    (click)="deleteNode(group)"
+                    [disabled]="busy"
+                    [title]="'Delete ' + group.serverType + ' ' + group.endpointLabel"
+                  >Delete node</button>
+                </div>
+              </div>
+
               @if (!isGroupCollapsed(group.key)) {
                 <div class="device-branch">
+                  @if (group.devices.length === 0) {
+                    <p class="branch-empty">No devices on this node. Use “Add device” to create one.</p>
+                  }
                   @for (device of group.devices; track device.id) {
                     <article class="device-card" [class.selected]="device.id === selectedId">
                       <button class="device-heading" type="button" (click)="selectDevice(device.id)">
                         <span class="device-icon" aria-hidden="true">▣</span>
                         <span class="device-title">
                           <strong>{{ device.name }}</strong>
-                          <small>{{ device.cloudDeviceId }}</small>
+                          @if (device.cloudDeviceId) {
+                            <small>{{ device.cloudDeviceId }}</small>
+                          }
                         </span>
                         <span class="status-badge status-{{ device.status }}"><i></i>{{ device.status }}</span>
                       </button>
@@ -141,9 +172,9 @@
           } @empty {
             <div class="empty-state">
               <span>▣</span>
-              <h3>No devices configured</h3>
-              <p>Add your first simulated controller to begin.</p>
-              <button class="button primary" type="button" (click)="openNew()">＋ Add device</button>
+              <h3>No server nodes configured</h3>
+              <p>Add an IoT Hub or MQTT broker node, then add simulated devices inside it.</p>
+              <button class="button primary" type="button" (click)="openNewNode()">＋ Add node</button>
             </div>
           }
         </div>
@@ -155,15 +186,15 @@
                 <span class="eyebrow">Live device view</span>
                 <h2>{{ selected.name }}</h2>
               </div>
-              <span class="protocol-pill">{{ selected.transport === 'wagoCloud' ? 'WAGO Cloud' : 'WAGO PLC · WAGO Protocol' }}</span>
+              <span class="protocol-pill">{{ selectedNode ? protocolLabel(selectedNode.transport) : '' }}</span>
             </div>
 
             <dl class="detail-facts">
               <div><dt>Collection</dt><dd>{{ selected.collectionName }} / {{ selected.collectionId }}</dd></div>
               <div><dt>Controller</dt><dd>{{ selected.orderNumber }}</dd></div>
               <div><dt>Last telemetry</dt><dd>{{ selected.lastTelemetryAt ? (selected.lastTelemetryAt | date:'HH:mm:ss') : 'Not sent yet' }}</dd></div>
-              <div><dt>Endpoint</dt><dd>{{ targetAddress(selected) }}{{ selected.transport === 'wagoPlc' ? (selected.mqttUseTls ? ' · TLS' : ' · TCP') : '' }}</dd></div>
-              <div><dt>Credential</dt><dd>{{ selected.transport === 'wagoPlc' ? (selected.mqttUsername ? (selected.hasMqttPassword ? 'Username + password' : 'Username only') : 'Anonymous') : (selected.hasActivationKey ? 'Configured' : 'Missing') }}</dd></div>
+              <div><dt>Endpoint</dt><dd>{{ selectedNode ? endpointLabel(selectedNode) : '—' }}</dd></div>
+              <div><dt>Credential</dt><dd>{{ credentialLabel(selected) }}</dd></div>
             </dl>
 
             <h3 class="section-title">Current tag values</h3>
@@ -219,228 +250,292 @@
     </section>
 
     <footer>
-      <span>Devices are grouped in a tree under IoT Hub and MQTT broker server nodes.</span>
+      <span>Server nodes own IoT Hub and MQTT broker endpoints; devices are managed inside each node.</span>
       <span>Activation keys and MQTT passwords are stored in SQLite and never returned by the API.</span>
     </footer>
   </main>
 </div>
 
 @if (editor; as draft) {
-  <div class="modal-backdrop" (click)="closeEditor()">
-    <section class="editor-modal" role="dialog" aria-modal="true" [attr.aria-label]="editingId ? 'Edit device' : 'Add device'" (click)="$event.stopPropagation()">
+  @if (editorNode; as node) {
+    <div class="modal-backdrop" (click)="closeEditor()">
+      <section class="editor-modal" role="dialog" aria-modal="true" [attr.aria-label]="editingId ? 'Edit device' : 'Add device'" (click)="$event.stopPropagation()">
+        <div class="editor-header">
+          <div>
+            <span class="eyebrow">Device configuration</span>
+            <h2>{{ editingId ? 'Edit simulated device' : 'Add simulated device' }}</h2>
+          </div>
+          <button class="icon-button" type="button" (click)="closeEditor()" aria-label="Close">×</button>
+        </div>
+
+        <form (ngSubmit)="saveEditor()" #deviceForm="ngForm">
+          <div class="editor-body">
+            @if (editorError) {
+              <div class="alert error-alert" role="alert">{{ editorError }}</div>
+            }
+
+            <div class="node-context">
+              <div>
+                <span class="eyebrow">Server node</span>
+                <strong>{{ transportLabel(node.transport) }} · {{ serverTypeLabel(node.transport) }}</strong>
+              </div>
+              <span class="node-context-endpoint">{{ endpointLabel(node) }}</span>
+            </div>
+
+            <div class="form-grid">
+              <label class="field full-width">
+                <span>Device name</span>
+                <input name="deviceName" [(ngModel)]="draft.name" maxlength="80" required placeholder="e.g. Filling Line 01" />
+              </label>
+              <label class="field">
+                <span>Publish interval (ms)</span>
+                <input name="interval" type="number" [(ngModel)]="draft.telemetryIntervalMs" min="500" max="300000" step="500" required />
+              </label>
+              <label class="field">
+                <span>Collection name</span>
+                <input name="collectionName" [(ngModel)]="draft.collectionName" maxlength="80" required />
+              </label>
+              <label class="field">
+                <span>Collection ID</span>
+                <input name="collectionId" type="number" [(ngModel)]="draft.collectionId" min="0" max="255" required />
+              </label>
+              <label class="field">
+                <span>Order number</span>
+                <input name="orderNumber" [(ngModel)]="draft.orderNumber" maxlength="40" />
+              </label>
+              <label class="field">
+                <span>Firmware version</span>
+                <input name="firmwareVersion" [(ngModel)]="draft.firmwareVersion" maxlength="40" />
+              </label>
+            </div>
+
+            @if (node.transport === 'wagoCloud') {
+              <section class="cloud-settings">
+                <div class="section-heading">
+                  <h3>WAGO Cloud connection</h3>
+                  <span>Per-device credentials</span>
+                </div>
+                <div class="form-grid">
+                  <label class="field full-width">
+                    <span>Cloud device ID</span>
+                    <input name="cloudDeviceId" [(ngModel)]="draft.cloudDeviceId" required autocomplete="off" />
+                  </label>
+                  <label class="field full-width">
+                    <span>Activation key</span>
+                    <input name="activationKey" type="password" [(ngModel)]="draft.activationKey" autocomplete="new-password" [required]="!editingId || !editorHasActivationKey" [placeholder]="editorHasActivationKey ? 'Leave blank to keep the saved key' : 'Paste device activation key'" />
+                  </label>
+                </div>
+                <p class="security-note">
+                  The IoT Hub endpoint is managed on the server node. The cloud device ID and activation key are stored per device in SQLite; the activation key is never returned by the API. Leave it blank when editing to keep the saved key.
+                </p>
+              </section>
+            }
+
+            @if (isMqttTransport(node.transport)) {
+              <section class="cloud-settings">
+                <div class="section-heading">
+                  <h3>{{ node.transport === 'wagoPlcSaas' ? 'WAGO PLC (SaaS) · WAGO Protocol' : 'WAGO PLC · WAGO Protocol' }}</h3>
+                  <span>Per-device MQTT credentials</span>
+                </div>
+                <div class="form-grid">
+                  <label class="field full-width">
+                    <span>MQTT password</span>
+                    <input name="mqttPassword" type="password" [(ngModel)]="draft.mqttPassword" maxlength="512" autocomplete="new-password" [required]="!editingId || !editorHasMqttPassword" [placeholder]="editorHasMqttPassword ? 'Leave blank to keep the saved password' : 'Enter MQTT password'" />
+                  </label>
+                </div>
+                <p class="security-note">
+                  @if (node.transport === 'wagoPlcSaas') {
+                    The device name identifies the device in WAGO topics and messages and is combined with the server node's tenant ID to form the MQTT username. It cannot contain /, + or #. Each broker connection uses a random UUID. Leave the password blank when editing to keep the saved password.
+                  } @else {
+                    The device name is the MQTT username and identifies the device in WAGO topics and messages. It cannot contain /, + or #. Each broker connection uses a random UUID. Leave the password blank when editing to keep the saved password.
+                  }
+                </p>
+              </section>
+            }
+
+            <section class="tag-editor">
+              <div class="section-heading">
+                <div>
+                  <h3>Telemetry tags</h3>
+                  <span>1–50 tags · unique PLC-safe names</span>
+                </div>
+                <button class="button secondary small" type="button" (click)="addTag()">＋ Add tag</button>
+              </div>
+
+              <div class="tag-editor-list">
+                @for (tag of draft.tags; track $index; let index = $index) {
+                  <div class="tag-editor-row">
+                    <div class="tag-row-title">
+                      <strong>Tag {{ index + 1 }}</strong>
+                      <button class="icon-button subtle" type="button" (click)="removeTag(index)" [disabled]="draft.tags.length === 1" aria-label="Remove tag">×</button>
+                    </div>
+                    <div class="tag-form-grid">
+                      <label class="field">
+                        <span>Name</span>
+                        <input [name]="'tagName' + index" [(ngModel)]="tag.name" required pattern="[A-Za-z_][A-Za-z0-9_]{0,63}" />
+                      </label>
+                      <label class="field">
+                        <span>Unit</span>
+                        <input [name]="'tagUnit' + index" [(ngModel)]="tag.unit" maxlength="24" />
+                      </label>
+                      <label class="field">
+                        <span>Data type</span>
+                        <select [name]="'tagType' + index" [(ngModel)]="tag.valueType" (ngModelChange)="tagTypeChanged(tag)">
+                          <option value="real">REAL</option>
+                          <option value="dword">DWORD</option>
+                          <option value="bool">BOOL</option>
+                          <option value="string">STRING</option>
+                        </select>
+                      </label>
+                      <label class="field">
+                        <span>Signal</span>
+                        <select [name]="'tagSignal' + index" [(ngModel)]="tag.signal">
+                          @if (tag.valueType !== 'bool' && tag.valueType !== 'string') {
+                            <option value="sine">Sine wave</option>
+                            <option value="randomWalk">Random walk</option>
+                            <option value="counter">Counter</option>
+                            <option value="toggle">Toggle range</option>
+                          }
+                          @if (tag.valueType === 'real' || tag.valueType === 'dword') {
+                            <option value="constant">Constant</option>
+                          }
+                          @if (tag.valueType === 'bool' || tag.valueType === 'string') {
+                            <option value="constant">Constant</option>
+                          }
+                          @if (tag.valueType === 'bool') {
+                            <option value="toggle">Toggle</option>
+                          }
+                        </select>
+                      </label>
+                      @if (tag.valueType !== 'string' && tag.valueType !== 'bool') {
+                        <label class="field">
+                          <span>Minimum</span>
+                          <input [name]="'tagMin' + index" type="number" [(ngModel)]="tag.minimum" step="any" required />
+                        </label>
+                        <label class="field">
+                          <span>Maximum</span>
+                          <input [name]="'tagMax' + index" type="number" [(ngModel)]="tag.maximum" step="any" required />
+                        </label>
+                      }
+                      @if (tag.signal === 'sine' || tag.signal === 'toggle') {
+                        <label class="field">
+                          <span>Period (seconds)</span>
+                          <input [name]="'tagPeriod' + index" type="number" [(ngModel)]="tag.periodSeconds" min="0.1" max="86400" step="any" required />
+                        </label>
+                      }
+                      @if (tag.signal === 'constant' && tag.valueType !== 'string') {
+                        <label class="field">
+                          <span>Constant value {{ tag.valueType === 'bool' ? '(0 / 1)' : '' }}</span>
+                          <input [name]="'tagConstant' + index" type="number" [(ngModel)]="tag.constantValue" step="any" required />
+                        </label>
+                      }
+                      @if (tag.valueType === 'string') {
+                        <label class="field full-width">
+                          <span>Text value</span>
+                          <input [name]="'tagText' + index" [(ngModel)]="tag.textValue" />
+                        </label>
+                      }
+                    </div>
+                  </div>
+                }
+              </div>
+            </section>
+          </div>
+
+          <div class="editor-footer">
+            <span>Updating a device stops its active runtime.</span>
+            <div>
+              <button class="button secondary" type="button" (click)="closeEditor()" [disabled]="busy">Cancel</button>
+              <button class="button primary" type="submit" [disabled]="busy || deviceForm.invalid">{{ busy ? 'Saving…' : 'Save device' }}</button>
+            </div>
+          </div>
+        </form>
+      </section>
+    </div>
+  }
+}
+
+@if (nodeEditor; as draft) {
+  <div class="modal-backdrop" (click)="closeNodeEditor()">
+    <section class="editor-modal node-editor-modal" role="dialog" aria-modal="true" [attr.aria-label]="editingNodeId ? 'Edit server node' : 'Add server node'" (click)="$event.stopPropagation()">
       <div class="editor-header">
         <div>
-          <span class="eyebrow">Device configuration</span>
-          <h2>{{ editingId ? 'Edit simulated device' : 'Add simulated device' }}</h2>
+          <span class="eyebrow">Server node configuration</span>
+          <h2>{{ editingNodeId ? 'Edit server node' : 'Add server node' }}</h2>
         </div>
-        <button class="icon-button" type="button" (click)="closeEditor()" aria-label="Close">×</button>
+        <button class="icon-button" type="button" (click)="closeNodeEditor()" aria-label="Close">×</button>
       </div>
 
-      <form (ngSubmit)="saveEditor()" #deviceForm="ngForm">
+      <form (ngSubmit)="saveNodeEditor()" #nodeForm="ngForm">
         <div class="editor-body">
-          @if (editorError) {
-            <div class="alert error-alert" role="alert">{{ editorError }}</div>
+          @if (nodeEditorError) {
+            <div class="alert error-alert" role="alert">{{ nodeEditorError }}</div>
           }
 
           <div class="form-grid">
-            <label class="field full-width">
-              <span>Device name</span>
-              <input name="deviceName" [(ngModel)]="draft.name" maxlength="80" required placeholder="e.g. Filling Line 01" />
-            </label>
-            <label class="field">
-              <span>Transport</span>
-              <select name="transport" [(ngModel)]="draft.transport">
-                <option value="wagoCloud">WAGO Cloud (Azure IoT Hub)</option>
-                <option value="wagoPlc">WAGO PLC (on-premise MQTT)</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Publish interval (ms)</span>
-              <input name="interval" type="number" [(ngModel)]="draft.telemetryIntervalMs" min="500" max="300000" step="500" required />
-            </label>
-            <label class="field">
-              <span>Collection name</span>
-              <input name="collectionName" [(ngModel)]="draft.collectionName" maxlength="80" required />
-            </label>
-            <label class="field">
-              <span>Collection ID</span>
-              <input name="collectionId" type="number" [(ngModel)]="draft.collectionId" min="0" max="255" required />
-            </label>
-            <label class="field">
-              <span>Order number</span>
-              <input name="orderNumber" [(ngModel)]="draft.orderNumber" maxlength="40" />
-            </label>
-            <label class="field">
-              <span>Firmware version</span>
-              <input name="firmwareVersion" [(ngModel)]="draft.firmwareVersion" maxlength="40" />
-            </label>
+            @if (editingNodeId) {
+              <div class="field full-width">
+                <span>Transport</span>
+                <div class="readonly-field">{{ transportLabel(draft.transport) }} · {{ serverTypeLabel(draft.transport) }}</div>
+              </div>
+            } @else {
+              <label class="field full-width">
+                <span>Transport</span>
+                <select name="nodeTransport" [(ngModel)]="draft.transport" (ngModelChange)="nodeTransportChanged()">
+                  <option value="wagoCloud">WAGO Cloud (Azure IoT Hub)</option>
+                  <option value="wagoPlc">WAGO PLC (on-premise MQTT)</option>
+                  <option value="wagoPlcSaas">WAGO PLC (SaaS)</option>
+                </select>
+              </label>
+            }
+            @if (draft.transport === 'wagoPlcSaas') {
+              <label class="field full-width">
+                <span>Tenant ID</span>
+                <input name="nodeTenantId" [(ngModel)]="draft.tenantId" required maxlength="128" autocomplete="off" pattern="[^/]+" placeholder="Enter tenant ID" />
+              </label>
+            }
+            @if (draft.transport === 'wagoCloud') {
+              <label class="field full-width">
+                <span>IoT Hub hostname</span>
+                <input name="nodeHostname" [(ngModel)]="draft.hostname" required maxlength="253" autocomplete="off" placeholder="wagocloud.azure-devices.net" />
+              </label>
+            }
+            @if (isMqttTransport(draft.transport)) {
+              <label class="field">
+                <span>Broker hostname or IP</span>
+                <input name="nodeHostname" [(ngModel)]="draft.hostname" required maxlength="253" autocomplete="off" placeholder="mqtt.local" />
+              </label>
+              <label class="field">
+                <span>Broker port</span>
+                <input name="nodeMqttPort" type="number" [(ngModel)]="draft.mqttPort" min="1" max="65535" required />
+              </label>
+              <label class="field full-width">
+                <span>Transport security</span>
+                <select name="nodeMqttUseTls" [(ngModel)]="draft.mqttUseTls">
+                  <option [ngValue]="false">TCP without TLS</option>
+                  <option [ngValue]="true">MQTT over TLS (system trusted CA)</option>
+                </select>
+              </label>
+            }
           </div>
 
-          @if (draft.transport === 'wagoCloud') {
-            <section class="cloud-settings">
-              <div class="section-heading">
-                <h3>WAGO Cloud connection</h3>
-                <span>Per-device credentials</span>
-              </div>
-              <div class="form-grid">
-                <label class="field full-width">
-                  <span>IoT Hub hostname</span>
-                  <input name="hostname" [(ngModel)]="draft.hostname" required maxlength="253" autocomplete="off" />
-                </label>
-                <label class="field full-width">
-                  <span>Cloud device ID</span>
-                  <input name="cloudDeviceId" [(ngModel)]="draft.cloudDeviceId" required autocomplete="off" />
-                </label>
-                <label class="field full-width">
-                  <span>Activation key</span>
-                  <input name="activationKey" type="password" [(ngModel)]="draft.activationKey" autocomplete="new-password" [required]="!editingId || !editorHasActivationKey" [placeholder]="editorHasActivationKey ? 'Leave blank to keep the saved key' : 'Paste device activation key'" />
-                </label>
-              </div>
-              <p class="security-note">
-                The hostname, cloud device ID, and activation key are stored in SQLite. The activation key is never returned by the API. When editing, leave it blank to keep the current saved key.
-              </p>
-            </section>
-          }
-
-          @if (draft.transport === 'wagoPlc') {
-            <section class="cloud-settings">
-              <div class="section-heading">
-                <h3>WAGO PLC · WAGO Protocol</h3>
-                <span>On-premise MQTT broker</span>
-              </div>
-              <div class="form-grid">
-                <label class="field">
-                  <span>Broker hostname or IP</span>
-                  <input name="hostname" [(ngModel)]="draft.hostname" required maxlength="253" autocomplete="off" placeholder="mqtt.local" />
-                </label>
-                <label class="field">
-                  <span>Broker port</span>
-                  <input name="mqttPort" type="number" [(ngModel)]="draft.mqttPort" min="1" max="65535" required />
-                </label>
-                <label class="field full-width">
-                  <span>MQTT client ID</span>
-                  <input name="cloudDeviceId" [(ngModel)]="draft.cloudDeviceId" required autocomplete="off" placeholder="simulated-plc-01" />
-                </label>
-                <label class="field">
-                  <span>Username (optional)</span>
-                  <input name="mqttUsername" [(ngModel)]="draft.mqttUsername" maxlength="256" autocomplete="off" placeholder="Blank for anonymous access" />
-                </label>
-                <label class="field">
-                  <span>Password (optional)</span>
-                  <input name="mqttPassword" type="password" [(ngModel)]="draft.mqttPassword" maxlength="512" autocomplete="new-password" [placeholder]="editorHasMqttPassword ? 'Leave blank to keep the saved password' : 'MQTT password'" />
-                </label>
-                <label class="field full-width">
-                  <span>Transport security</span>
-                  <select name="mqttUseTls" [(ngModel)]="draft.mqttUseTls">
-                    <option [ngValue]="false">TCP without TLS</option>
-                    <option [ngValue]="true">MQTT over TLS (system trusted CA)</option>
-                  </select>
-                </label>
-              </div>
-              <p class="security-note">
-                Uses WAGO Protocol with the same JSON bodies as WAGO Cloud, carried on direct MQTT topics. The password is stored in SQLite and never returned by the API. Leave it blank to keep the saved password; clear the username to switch to anonymous access.
-              </p>
-            </section>
-          }
-
-          <section class="tag-editor">
-            <div class="section-heading">
-              <div>
-                <h3>Telemetry tags</h3>
-                <span>1–50 tags · unique PLC-safe names</span>
-              </div>
-              <button class="button secondary small" type="button" (click)="addTag()">＋ Add tag</button>
-            </div>
-
-            <div class="tag-editor-list">
-              @for (tag of draft.tags; track $index; let index = $index) {
-                <div class="tag-editor-row">
-                  <div class="tag-row-title">
-                    <strong>Tag {{ index + 1 }}</strong>
-                    <button class="icon-button subtle" type="button" (click)="removeTag(index)" [disabled]="draft.tags.length === 1" aria-label="Remove tag">×</button>
-                  </div>
-                  <div class="tag-form-grid">
-                    <label class="field">
-                      <span>Name</span>
-                      <input [name]="'tagName' + index" [(ngModel)]="tag.name" required pattern="[A-Za-z_][A-Za-z0-9_]{0,63}" />
-                    </label>
-                    <label class="field">
-                      <span>Unit</span>
-                      <input [name]="'tagUnit' + index" [(ngModel)]="tag.unit" maxlength="24" />
-                    </label>
-                    <label class="field">
-                      <span>Data type</span>
-                      <select [name]="'tagType' + index" [(ngModel)]="tag.valueType" (ngModelChange)="tagTypeChanged(tag)">
-                        <option value="real">REAL</option>
-                        <option value="dword">DWORD</option>
-                        <option value="bool">BOOL</option>
-                        <option value="string">STRING</option>
-                      </select>
-                    </label>
-                    <label class="field">
-                      <span>Signal</span>
-                      <select [name]="'tagSignal' + index" [(ngModel)]="tag.signal">
-                        @if (tag.valueType !== 'bool' && tag.valueType !== 'string') {
-                          <option value="sine">Sine wave</option>
-                          <option value="randomWalk">Random walk</option>
-                          <option value="counter">Counter</option>
-                          <option value="toggle">Toggle range</option>
-                        }
-                        @if (tag.valueType === 'real' || tag.valueType === 'dword') {
-                          <option value="constant">Constant</option>
-                        }
-                        @if (tag.valueType === 'bool' || tag.valueType === 'string') {
-                          <option value="constant">Constant</option>
-                        }
-                        @if (tag.valueType === 'bool') {
-                          <option value="toggle">Toggle</option>
-                        }
-                      </select>
-                    </label>
-                    @if (tag.valueType !== 'string' && tag.valueType !== 'bool') {
-                      <label class="field">
-                        <span>Minimum</span>
-                        <input [name]="'tagMin' + index" type="number" [(ngModel)]="tag.minimum" step="any" required />
-                      </label>
-                      <label class="field">
-                        <span>Maximum</span>
-                        <input [name]="'tagMax' + index" type="number" [(ngModel)]="tag.maximum" step="any" required />
-                      </label>
-                    }
-                    @if (tag.signal === 'sine' || tag.signal === 'toggle') {
-                      <label class="field">
-                        <span>Period (seconds)</span>
-                        <input [name]="'tagPeriod' + index" type="number" [(ngModel)]="tag.periodSeconds" min="0.1" max="86400" step="any" required />
-                      </label>
-                    }
-                    @if (tag.signal === 'constant' && tag.valueType !== 'string') {
-                      <label class="field">
-                        <span>Constant value {{ tag.valueType === 'bool' ? '(0 / 1)' : '' }}</span>
-                        <input [name]="'tagConstant' + index" type="number" [(ngModel)]="tag.constantValue" step="any" required />
-                      </label>
-                    }
-                    @if (tag.valueType === 'string') {
-                      <label class="field full-width">
-                        <span>Text value</span>
-                        <input [name]="'tagText' + index" [(ngModel)]="tag.textValue" />
-                      </label>
-                    }
-                  </div>
-                </div>
-              }
-            </div>
-          </section>
+          <p class="security-note">
+            @if (editingNodeId) {
+              Editing this endpoint stops and recreates every device runtime on this node with the new address. Device credentials and tags are preserved.
+            } @else {
+              Devices are added from within this server node and inherit its endpoint. IoT Hub hostnames must be unique; MQTT brokers are distinguished by transport type, hostname, port, and TLS mode; WAGO PLC (SaaS) nodes are also distinguished by tenant ID.
+            }
+          </p>
         </div>
 
         <div class="editor-footer">
-          <span>Updating a device stops its active runtime.</span>
+          <span>{{ editingNodeId ? 'Child device runtimes will be recreated.' : 'The new node starts with no devices.' }}</span>
           <div>
-            <button class="button secondary" type="button" (click)="closeEditor()" [disabled]="busy">Cancel</button>
-            <button class="button primary" type="submit" [disabled]="busy || deviceForm.invalid">{{ busy ? 'Saving…' : 'Save device' }}</button>
+            <button class="button secondary" type="button" (click)="closeNodeEditor()" [disabled]="busy">Cancel</button>
+            <button class="button primary" type="submit" [disabled]="busy || nodeForm.invalid">{{ busy ? 'Saving…' : (editingNodeId ? 'Save node' : 'Add node') }}</button>
           </div>
         </div>
       </form>
     </section>
   </div>
 }
-
