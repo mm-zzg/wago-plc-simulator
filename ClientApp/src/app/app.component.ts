@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Subscription, interval } from 'rxjs';
+import { Subscription, forkJoin, interval } from 'rxjs';
 import { DeviceApiService } from './services/device-api.service';
 import {
   DeviceDto,
@@ -16,7 +16,10 @@ export interface DeviceGroup {
   key: string;
   transport: DeviceTransport;
   transportLabel: string;
+  serverType: string;
   targetAddress: string;
+  securityLabel: string;
+  endpointLabel: string;
   devices: DeviceDto[];
 }
 
@@ -33,6 +36,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private polling?: Subscription;
 
   devices: DeviceDto[] = [];
+  collapsedGroups = new Set<string>();
   history: TelemetrySample[] = [];
   selectedId: string | null = null;
   editor: UpsertDeviceRequest | null = null;
@@ -66,14 +70,18 @@ export class AppComponent implements OnInit, OnDestroy {
     const groups = new Map<string, DeviceGroup>();
     for (const device of this.devices) {
       const targetAddress = this.targetAddress(device);
-      const key = `${device.transport}|${targetAddress.toLowerCase()}`;
+      const securityLabel = device.transport === 'wagoPlc' ? (device.mqttUseTls ? 'TLS' : 'TCP') : '';
+      const key = `${device.transport}|${targetAddress.toLowerCase()}|${securityLabel.toLowerCase() || 'default'}`;
       let group = groups.get(key);
       if (!group) {
         group = {
           key,
           transport: device.transport,
           transportLabel: this.transportLabel(device.transport),
+          serverType: this.serverTypeLabel(device.transport),
           targetAddress,
+          securityLabel,
+          endpointLabel: securityLabel ? `${targetAddress} · ${securityLabel}` : targetAddress,
           devices: []
         };
         groups.set(key, group);
@@ -82,7 +90,8 @@ export class AppComponent implements OnInit, OnDestroy {
     }
     return [...groups.values()].sort((a, b) =>
       a.transportLabel.localeCompare(b.transportLabel) ||
-      a.targetAddress.localeCompare(b.targetAddress, undefined, { sensitivity: 'base' }));
+      a.targetAddress.localeCompare(b.targetAddress, undefined, { sensitivity: 'base' }) ||
+      a.securityLabel.localeCompare(b.securityLabel));
   }
 
   targetAddress(device: DeviceDto): string {
@@ -91,6 +100,24 @@ export class AppComponent implements OnInit, OnDestroy {
 
   transportLabel(transport: DeviceTransport): string {
     return transport === 'wagoPlc' ? 'WAGO PLC' : 'WAGO Cloud';
+  }
+
+  serverTypeLabel(transport: DeviceTransport): string {
+    return transport === 'wagoPlc' ? 'MQTT broker' : 'IoT Hub';
+  }
+
+  toggleGroup(key: string): void {
+    const collapsed = new Set(this.collapsedGroups);
+    if (collapsed.has(key)) {
+      collapsed.delete(key);
+    } else {
+      collapsed.add(key);
+    }
+    this.collapsedGroups = collapsed;
+  }
+
+  isGroupCollapsed(key: string): boolean {
+    return this.collapsedGroups.has(key);
   }
 
   get runningCount(): number {
@@ -249,6 +276,24 @@ export class AppComponent implements OnInit, OnDestroy {
 
   stopAll(): void {
     this.runAction(this.api.stopAll(), 'All devices stopped.');
+  }
+
+  startGroup(group: DeviceGroup): void {
+    if (group.devices.length === 0) return;
+    const count = group.devices.length;
+    this.runAction(
+      forkJoin(group.devices.map(device => this.api.start(device.id))),
+      `Start requested for ${count} ${count === 1 ? 'device' : 'devices'} on ${group.serverType} ${group.endpointLabel}.`
+    );
+  }
+
+  stopGroup(group: DeviceGroup): void {
+    if (group.devices.length === 0) return;
+    const count = group.devices.length;
+    this.runAction(
+      forkJoin(group.devices.map(device => this.api.stop(device.id))),
+      `${count} ${count === 1 ? 'device' : 'devices'} stopped on ${group.serverType} ${group.endpointLabel}.`
+    );
   }
 
   delete(device: DeviceDto): void {

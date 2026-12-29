@@ -242,7 +242,7 @@ Starting the fleet does not fail as a single transaction when a cloud device lac
 
 The Angular application uses a standalone root component and a typed `DeviceApiService`. It has two polling flows:
 
-- Fleet list every two seconds, grouped by the combination of transport type and target address (IoT Hub hostname or broker hostname:port).
+- Fleet list every two seconds, rendered as a collapsible tree of server nodes keyed by transport and endpoint (IoT Hub hostname, or broker hostname:port with TLS/TCP mode), with per-server bulk start/stop actions.
 - Selected-device telemetry every two seconds.
 
 An open editor is a separate local object and is not overwritten by polling. Device actions trigger an immediate refresh, while polling eventually reconciles asynchronous `Connecting`, `Running`, and `Faulted` transitions.

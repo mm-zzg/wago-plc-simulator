@@ -57,46 +57,86 @@
       <div class="workspace-grid">
         <div class="device-list">
           @for (group of deviceGroups; track group.key) {
-            <section class="device-group">
-              <header class="device-group-header">
-                <span class="group-transport">{{ group.transportLabel }}</span>
-                <span class="group-target" [title]="group.targetAddress">{{ group.targetAddress }}</span>
-                <span class="group-count" [attr.aria-label]="group.devices.length + ' devices'">{{ group.devices.length }}</span>
-              </header>
-              <div class="device-group-list">
-                @for (device of group.devices; track device.id) {
-                  <article class="device-card" [class.selected]="device.id === selectedId">
-                    <button class="device-heading" type="button" (click)="selectDevice(device.id)">
-                      <span class="device-icon" aria-hidden="true">▣</span>
-                      <span class="device-title">
-                        <strong>{{ device.name }}</strong>
-                        <small>{{ device.cloudDeviceId }}</small>
-                      </span>
-                      <span class="status-badge status-{{ device.status }}"><i></i>{{ device.status }}</span>
-                    </button>
-
-                    <div class="device-meta">
-                      <span><b>{{ device.tags.length }}</b> tags</span>
-                      <span><b>{{ device.telemetryIntervalMs / 1000 | number:'1.0-1' }}s</b> interval</span>
-                      <span><b>{{ device.messagesSent | number }}</b> sent</span>
-                    </div>
-
-                    @if (device.lastError) {
-                      <p class="device-error" [title]="device.lastError">{{ device.lastError }}</p>
-                    }
-
-                    <div class="device-actions">
-                      @if (device.status === 'stopped') {
-                        <button class="text-button start" type="button" (click)="start(device)" [disabled]="busy">▶ Start</button>
-                      } @else {
-                        <button class="text-button" type="button" (click)="stop(device)" [disabled]="busy">■ Stop</button>
+            <section class="server-node">
+              <header class="server-node-header">
+                <button
+                  class="server-node-toggle"
+                  type="button"
+                  (click)="toggleGroup(group.key)"
+                  [attr.aria-expanded]="!isGroupCollapsed(group.key)"
+                  [attr.aria-label]="(isGroupCollapsed(group.key) ? 'Expand ' : 'Collapse ') + group.transportLabel + ' ' + group.serverType + ' ' + group.endpointLabel + ', ' + group.devices.length + (group.devices.length === 1 ? ' device' : ' devices')"
+                >
+                  <span class="tree-chevron" [class.collapsed]="isGroupCollapsed(group.key)" aria-hidden="true">▾</span>
+                  <span class="server-node-body">
+                    <span class="server-node-title-row">
+                      <span class="group-transport">{{ group.transportLabel }}</span>
+                      <strong class="server-node-type">{{ group.serverType }}</strong>
+                      <span class="group-count" [attr.aria-label]="group.devices.length + ' devices'">{{ group.devices.length }}</span>
+                    </span>
+                    <span class="server-node-endpoint" [title]="group.endpointLabel">
+                      <span class="endpoint-address">{{ group.targetAddress }}</span>
+                      @if (group.securityLabel) {
+                        <span class="security-pill" [class.tls]="group.securityLabel === 'TLS'">{{ group.securityLabel }}</span>
                       }
-                      <button class="text-button" type="button" (click)="openEdit(device)" [disabled]="busy">Edit</button>
-                      <button class="text-button danger" type="button" (click)="delete(device)" [disabled]="busy">Delete</button>
-                    </div>
-                  </article>
-                }
-              </div>
+                    </span>
+                  </span>
+                </button>
+                <div class="server-node-actions">
+                  <button
+                    class="text-button start server-action"
+                    type="button"
+                    (click)="startGroup(group)"
+                    [disabled]="busy"
+                    [title]="'Start all devices on ' + group.endpointLabel"
+                    [attr.aria-label]="'Start all devices on ' + group.serverType + ' ' + group.endpointLabel"
+                  >▶ Start</button>
+                  <button
+                    class="text-button server-action"
+                    type="button"
+                    (click)="stopGroup(group)"
+                    [disabled]="busy"
+                    [title]="'Stop all devices on ' + group.endpointLabel"
+                    [attr.aria-label]="'Stop all devices on ' + group.serverType + ' ' + group.endpointLabel"
+                  >■ Stop</button>
+                </div>
+              </header>
+
+              @if (!isGroupCollapsed(group.key)) {
+                <div class="device-branch">
+                  @for (device of group.devices; track device.id) {
+                    <article class="device-card" [class.selected]="device.id === selectedId">
+                      <button class="device-heading" type="button" (click)="selectDevice(device.id)">
+                        <span class="device-icon" aria-hidden="true">▣</span>
+                        <span class="device-title">
+                          <strong>{{ device.name }}</strong>
+                          <small>{{ device.cloudDeviceId }}</small>
+                        </span>
+                        <span class="status-badge status-{{ device.status }}"><i></i>{{ device.status }}</span>
+                      </button>
+
+                      <div class="device-meta">
+                        <span><b>{{ device.tags.length }}</b> tags</span>
+                        <span><b>{{ device.telemetryIntervalMs / 1000 | number:'1.0-1' }}s</b> interval</span>
+                        <span><b>{{ device.messagesSent | number }}</b> sent</span>
+                      </div>
+
+                      @if (device.lastError) {
+                        <p class="device-error" [title]="device.lastError">{{ device.lastError }}</p>
+                      }
+
+                      <div class="device-actions">
+                        @if (device.status === 'stopped') {
+                          <button class="text-button start" type="button" (click)="start(device)" [disabled]="busy">▶ Start</button>
+                        } @else {
+                          <button class="text-button" type="button" (click)="stop(device)" [disabled]="busy">■ Stop</button>
+                        }
+                        <button class="text-button" type="button" (click)="openEdit(device)" [disabled]="busy">Edit</button>
+                        <button class="text-button danger" type="button" (click)="delete(device)" [disabled]="busy">Delete</button>
+                      </div>
+                    </article>
+                  }
+                </div>
+              }
             </section>
           } @empty {
             <div class="empty-state">
@@ -179,7 +219,7 @@
     </section>
 
     <footer>
-      <span>Devices are grouped by transport type and target address.</span>
+      <span>Devices are grouped in a tree under IoT Hub and MQTT broker server nodes.</span>
       <span>Activation keys and MQTT passwords are stored in SQLite and never returned by the API.</span>
     </footer>
   </main>

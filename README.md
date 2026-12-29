@@ -1,6 +1,6 @@
 # WAGO Cloud Device Simulator
 
-A multi-device telemetry simulator built from the **Angular and ASP.NET Core** template. It supports WAGO Cloud publishing through Azure IoT Hub and **WAGO PLC** publishing to an on-premise MQTT broker. Both transports use **WAGO Protocol** negotiation and the same JSON message bodies. Devices are grouped in the fleet view by transport type and target address.
+A multi-device telemetry simulator built from the **Angular and ASP.NET Core** template. It supports WAGO Cloud publishing through Azure IoT Hub and **WAGO PLC** publishing to an on-premise MQTT broker. Both transports use **WAGO Protocol** negotiation and the same JSON message bodies. The fleet view presents devices as a collapsible tree grouped under IoT Hub and MQTT broker server nodes, while every device keeps its own credential.
 
 ## Included
 

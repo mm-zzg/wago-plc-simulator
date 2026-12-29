@@ -13,7 +13,7 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 ## 2. Goals
 
 - Run many simulated devices in one application without coupling their lifecycles.
-- Group devices by transport type and target address so devices sharing an endpoint are easy to locate.
+- Group devices in a collapsible tree by server node (IoT Hub or MQTT broker) so devices sharing an endpoint are easy to locate.
 - Support WAGO Cloud device registration credentials supplied through the UI.
 - Support on-premise WAGO PLC broker host, port, client ID, optional username/password, and TLS settings per device.
 - Declare a collection and its tags before sending periodic tag values.
@@ -32,7 +32,7 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 
 ### 3.2 UI or backend developer
 
-1. Configures WAGO Cloud or WAGO PLC devices and observes them grouped by transport type and target address.
+1. Configures WAGO Cloud or WAGO PLC devices and observes them in a tree grouped by server node.
 2. Starts multiple devices and edits tags while inspecting current and historical samples in the browser.
 3. Uses the REST API to automate device lifecycle operations.
 
@@ -53,8 +53,8 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 - One collection per simulated device with 1–50 tags.
 - REAL, DWORD, BOOL, and STRING tags.
 - Sine, random-walk, counter, constant, and toggle signal generators.
-- Individual and fleet-wide start/stop operations.
-- Fleet list grouping by transport type and target address.
+- Individual, per-server, and fleet-wide start/stop operations.
+- Collapsible fleet tree grouped by server node (transport, endpoint, and TLS/TCP mode).
 - In-memory recent telemetry, capped at 100 samples per device.
 - EF Core SQLite persistence of devices, tags, per-device IoT Hub hostnames, and MQTT broker settings.
 - Per-device cloud and MQTT connection fields in the device editor; activation keys and MQTT passwords persist in SQLite.
@@ -146,7 +146,8 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 |---|---|---|
 | FR-50 | The UI shall display configured, running, and faulted device counts and total sent messages. | Summary cards refresh every two seconds. |
 | FR-51 | The UI shall display each device's transport, interval, status, and last error. | Device cards contain live state. |
-| FR-51A | The UI shall group devices by the combination of transport type and target address. | Fleet list renders one group per transport and endpoint (IoT Hub hostname or broker hostname:port). |
+| FR-51A | The UI shall display a collapsible tree of server nodes, one per transport and endpoint (IoT Hub hostname, or broker hostname:port with TCP/TLS mode). | Fleet list renders one collapsible server node per transport, endpoint, and security mode. |
+| FR-51B | Each server node shall provide Start and Stop bulk actions for its child devices in addition to the global Start all and Stop all actions. | Server node header actions start or stop every device under that node. |
 | FR-52 | The UI shall display latest values for all tags of the selected device. | Current-value cards use the latest successful sample. |
 | FR-53 | The UI shall display up to 12 recent samples, newest first. | Selected-device telemetry panel refreshes periodically. |
 | FR-54 | The server shall retain at most 100 recent samples per device. | Bounded concurrent queue prevents unbounded growth. |
@@ -180,10 +181,10 @@ The simulator is intended for non-production testing. It is not a PLC runtime, a
 ## 8. MVP acceptance checklist
 
 - [x] Project created from the Angular and ASP.NET Core template.
-- [x] Devices grouped in the fleet view by transport type and target address.
+- [x] Devices grouped in a collapsible tree under server nodes by transport, endpoint, and transport security.
 - [x] Multiple devices publish independently.
 - [x] Device and tag editor with server-side validation.
-- [x] Individual and fleet-wide lifecycle controls.
+- [x] Individual, per-server, and fleet-wide lifecycle controls.
 - [x] Live current values and bounded recent telemetry.
 - [x] WAGO protocol negotiation, configuration, and telemetry messages.
 - [x] EF Core SQLite persistence with migration and legacy JSON import.
